@@ -7,6 +7,7 @@ import h5py    # hdf5 format
 from pathlib import Path
 from PIL import Image
 from natsort import natsorted
+from collections import namedtuple
 import glob
 
 __all__ = [
@@ -16,6 +17,7 @@ __all__ = [
     'unit_density', 'unit_time', 'unit_time_in_megayr', 'mu',
     'PROTONMASS', 'BOLTZMANN', 'GRAVITY', 'LIGHTSPEED', 'sigma_T', 'sigma_B', 'rho_to_numdensity', 'GAMMA',
     'TEMP_HOT_MIN', 'TEMP_WARM_MIN',
+    'SnapshotUnits', 'units_from_header', 'is_cutout',
 ]
 
 # Global constants
@@ -51,12 +53,57 @@ GAMMA = 5 / 3
 TEMP_HOT_MIN  = 10 ** 4.4   # hot:  T > TEMP_HOT_MIN
 TEMP_WARM_MIN = 10 ** 3.7   # warm: TEMP_WARM_MIN < T <= TEMP_HOT_MIN; cold: T <= TEMP_WARM_MIN
 
+SnapshotUnits = namedtuple('SnapshotUnits',
+    ['velocity', 'length', 'mass', 'density', 'energy',
+     'time', 'time_in_myr', 'rho_to_numdensity', 'h'])
+
+
+def is_cutout(snap_data):
+    """True if snap_data is a TNG-style cutout (carries SubfindID_This_Snapshot in Header)."""
+    return 'SubfindID_This_Snapshot' in snap_data['Header'].attrs
+
+
+def units_from_header(snap_data):
+    """
+    Read unit constants from the snapshot Header. Falls back to module-level
+    defaults (idealized 2 kpc convention) when an attr is absent. Use this in
+    place of importing the module-level unit_* globals so physics functions
+    work for both idealized boxes and cosmological cutouts.
+    """
+    H = snap_data['Header'].attrs
+    uvel = float(H.get('UnitVelocity_in_cm_per_s', unit_velocity))
+    ulen = float(H.get('UnitLength_in_cm',         unit_length))
+    umas = float(H.get('UnitMass_in_g',            unit_mass))
+    hh   = float(H.get('HubbleParam',              h))
+    udens = umas / ulen ** 3
+    uene  = umas * uvel ** 2
+    utime = ulen / uvel
+    return SnapshotUnits(
+        velocity=uvel, length=ulen, mass=umas,
+        density=udens, energy=uene,
+        time=utime, time_in_myr=utime / megayear,
+        rho_to_numdensity=udens / (mu * PROTONMASS),
+        h=hh,
+    )
+
+
 def get_center(snap_data):
+    """
+    Default center: box center for idealized runs, mass-weighted gas centroid for cutouts.
+    Cutouts have BoxSize set to the parent simulation box (not the cutout extent),
+    so BoxSize/2 is meaningless there.
+    """
+    if is_cutout(snap_data):
+        pos = snap_data['PartType0/Coordinates'][:]
+        mass = snap_data['PartType0/Masses'][:]
+        return (mass[:, None] * pos).sum(0) / mass.sum()
     return snap_data['Header'].attrs['BoxSize'] / 2
 
 def get_center_vec(snap_data):
     c = get_center(snap_data)
-    return np.array([c, c, c])
+    if np.ndim(c) == 0:
+        return np.array([c, c, c])
+    return np.asarray(c)
 
 def get_time_from_snap(snap_data):
     """

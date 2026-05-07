@@ -6,7 +6,10 @@ import h5py    # hdf5 format
 from pathlib import Path
 from scipy.interpolate import RegularGridInterpolator
 
-from .. import (unit_velocity, PROTONMASS, BOLTZMANN, mu, GAMMA, get_time_from_snap, get_center, unit_mass, unit_density, rho_to_numdensity, unit_time_in_megayr, megayear, TEMP_HOT_MIN, TEMP_WARM_MIN)
+from .. import (PROTONMASS, BOLTZMANN, mu, GAMMA,
+                 get_time_from_snap, get_center_vec,
+                 megayear, TEMP_HOT_MIN, TEMP_WARM_MIN,
+                 units_from_header)
 
 
 def get_temp(snap_data, gamma=GAMMA, approach='local'):
@@ -18,13 +21,14 @@ def get_temp(snap_data, gamma=GAMMA, approach='local'):
     Output: temperature in Kelvin
     """
     X = 0.76
+    u = units_from_header(snap_data)
     n_electrons = snap_data['PartType0/ElectronAbundance'][:]
     utherm = snap_data['PartType0/InternalEnergy'][:]
     if approach == 'uniform':
-        return (gamma - 1) * utherm  * PROTONMASS * mu / BOLTZMANN * unit_velocity * unit_velocity
+        return (gamma - 1) * utherm  * PROTONMASS * mu / BOLTZMANN * u.velocity * u.velocity
     elif approach == 'local':
         mu_local = 4 / (3 * X + 1 + 4 * X * n_electrons)
-        return (gamma - 1) * utherm  * PROTONMASS * mu_local / BOLTZMANN * unit_velocity * unit_velocity
+        return (gamma - 1) * utherm  * PROTONMASS * mu_local / BOLTZMANN * u.velocity * u.velocity
     else:
         raise ValueError("Invalid approach option, must be 'uniform' or 'local'")
 
@@ -35,7 +39,7 @@ def get_soundspeed(snap_data, gamma=GAMMA):
            gamma (adiabatic index, unitless, default is GAMMA), 
     Output: speed of sound in cm/s
     """
-    return np.sqrt(gamma * (gamma - 1) * snap_data['PartType0/InternalEnergy'][:]) * unit_velocity
+    return np.sqrt(gamma * (gamma - 1) * snap_data['PartType0/InternalEnergy'][:]) * units_from_header(snap_data).velocity
 
 def get_kinetic_energy(snap_data):
     """
@@ -61,10 +65,11 @@ def get_entropy(snap_data):
     Calculate entropy for all cells in file
     Input: snap_data (snapshot data)
     Output: entropy in cgs units
-    """        
+    """
+    u = units_from_header(snap_data)
     temperatures = get_temp(snap_data, GAMMA)
-    densities = snap_data['PartType0/Density'][:] * rho_to_numdensity
-    return temperatures * densities ** (-2/3) * snap_data['PartType0/Masses'][:] * unit_mass
+    densities = snap_data['PartType0/Density'][:] * u.rho_to_numdensity
+    return temperatures * densities ** (-2/3) * snap_data['PartType0/Masses'][:] * u.mass
 
 def get_mass_of_phases(output_directory, onekpc=False):
     """
@@ -83,16 +88,16 @@ def get_mass_of_phases(output_directory, onekpc=False):
         except:
             break
     
-        time = get_time_from_snap(snap_data) * unit_time_in_megayr
+        time = get_time_from_snap(snap_data) * units_from_header(snap_data).time_in_myr
         temperatures = get_temp(snap_data, GAMMA)
         x,y,z = snap_data['PartType0/Coordinates'][:].T
         masses = snap_data['PartType0/Masses'][:]
-        center = get_center(snap_data)
-        
+        cx, cy, cz = get_center_vec(snap_data)
+
         if onekpc == True:
-            mask_hot = (temperatures > TEMP_HOT_MIN) & ((x - center) > 500) & ((x - center) < 1500) & ((y - center) > 500) & ((y - center) < 1500) & ((z - center) > 500) & ((z - center) < 1500)
-            mask_warm = (temperatures < TEMP_HOT_MIN) & (temperatures > TEMP_WARM_MIN) & ((x - center) > 500) & ((x - center) < 1500) & ((y - center) > 500) & ((y - center) < 1500) & ((z - center) > 500) & ((z - center) < 1500)
-            mask_cold = (temperatures < TEMP_WARM_MIN) & ((x - center) > 500) & ((x - center) < 1500) & ((y - center) > 500) & ((y - center) < 1500) & ((z - center) > 500) & ((z - center) < 1500)
+            mask_hot = (temperatures > TEMP_HOT_MIN) & ((x - cx) > 500) & ((x - cx) < 1500) & ((y - cy) > 500) & ((y - cy) < 1500) & ((z - cz) > 500) & ((z - cz) < 1500)
+            mask_warm = (temperatures < TEMP_HOT_MIN) & (temperatures > TEMP_WARM_MIN) & ((x - cx) > 500) & ((x - cx) < 1500) & ((y - cy) > 500) & ((y - cy) < 1500) & ((z - cz) > 500) & ((z - cz) < 1500)
+            mask_cold = (temperatures < TEMP_WARM_MIN) & ((x - cx) > 500) & ((x - cx) < 1500) & ((y - cy) > 500) & ((y - cy) < 1500) & ((z - cz) > 500) & ((z - cz) < 1500)
 
         elif onekpc == False:
             mask_hot = (temperatures > TEMP_HOT_MIN)
@@ -111,13 +116,13 @@ def calculate_ram_pressure(snap_data):
     Input: snap_data (snapshot data)
     Output: ram pressure in cgs units
     """
+    u = units_from_header(snap_data)
     vx, vy, vz = snap_data['PartType0/Velocities'][:].T
     density = snap_data['PartType0/Density'][:]
 
-    center = get_center(snap_data)
     v_total_sq = vx ** 2 + vy ** 2 + vz ** 2
 
-    ram_pressure = density * v_total_sq * unit_density * unit_velocity * unit_velocity
+    ram_pressure = density * v_total_sq * u.density * u.velocity * u.velocity
     return ram_pressure
     
     
@@ -129,7 +134,7 @@ def calculate_thermal_pressure(snap_data):
     """
     density = snap_data['PartType0/Density'][:]
     temperature = get_temp(snap_data, GAMMA)
-    number_density = density * rho_to_numdensity 
+    number_density = density * units_from_header(snap_data).rho_to_numdensity
     thermal_pressure = temperature * number_density * BOLTZMANN
 
     return thermal_pressure
@@ -144,12 +149,21 @@ def calculate_soundspeed_from_T(T, gamma=GAMMA):
     return np.sqrt(gamma * T * BOLTZMANN / PROTONMASS/ mu)
 
 
-def calculate_gas_tcool(T, rho, metallicity, Z_a=0, cap=True):
+def calculate_gas_tcool(T, rho, metallicity, Z_a=0, cap=True, rho_to_numdensity=None):
         """
         u and rho in code unit
         return cooling time in Myr
         checked from snapshot to see if it is consistent with Utherm/coolrate
+
+        rho_to_numdensity: conversion factor from code density to physical
+                           number density n (cm^-3, using mean molecular weight mu).
+                           Defaults to the module-global rho_to_numdensity (2 kpc
+                           convention). Pass units_from_header(snap_data).rho_to_numdensity
+                           for cutouts.
         """
+        if rho_to_numdensity is None:
+            from .. import rho_to_numdensity as _default_rho_to_n
+            rho_to_numdensity = _default_rho_to_n
         data = np.load('./Lambda_tab.npz')
         Lambda_tab = data['Lambda_tab']
         redshifts  = data['redshifts']

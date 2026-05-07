@@ -8,7 +8,9 @@ import pandas as pd
 import scipy as scp
 import h5py    # hdf5 format
 from pathlib import Path
-from .. import (unit_velocity, unit_time_in_megayr, PROTONMASS, BOLTZMANN, mu, GAMMA, get_time_from_snap, get_time_title, rho_to_numdensity)
+from .. import (PROTONMASS, BOLTZMANN, mu, GAMMA,
+                 get_time_from_snap, get_time_title,
+                 units_from_header)
 
 from ..gas.general import (get_temp)
 
@@ -47,7 +49,7 @@ def sfr_diagram(output_directory, snapshot_number, xmin=1e-3, xmax=1e8, ymin=-1e
     
     time = get_time_from_snap(snapshot)
     masses = snapshot['PartType0/Masses'][:]
-    densities = snapshot['PartType0/Density'][:] * rho_to_numdensity
+    densities = snapshot['PartType0/Density'][:] * units_from_header(snapshot).rho_to_numdensity
     sfr = snapshot['PartType0/StarFormationRate'][:]
     
     h = ax.hist2d(densities, sfr, weights=masses, 

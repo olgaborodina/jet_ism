@@ -1,4 +1,4 @@
-from .. import (unit_velocity, unit_length, unit_mass, unit_time_in_megayr, PROTONMASS, BOLTZMANN, mu, GAMMA, get_time_from_snap, get_time_title, rho_to_numdensity, _make_gif, megayear)
+from .. import (unit_velocity, unit_length, unit_mass, unit_time_in_megayr, PROTONMASS, BOLTZMANN, mu, GAMMA, get_time_from_snap, get_time_title, rho_to_numdensity, _make_gif, megayear, get_center_vec)
 from .base import *
 from .base import _nice_scalebar_size, _check_showbar, SHOWBAR_OPTIONS
 from ..gas.general import *
@@ -37,7 +37,7 @@ class snapshot2:
 
         BoxSize = part['Header'].attrs['BoxSize']
         self.BoxSize = BoxSize
-        self.center = np.array([0.5 * BoxSize, 0.5 * BoxSize, 0.5 * BoxSize])
+        self.center = get_center_vec(part)
 
     def _time_title(self, t0=0):
         if abs(self.redshift) < 1e-6:

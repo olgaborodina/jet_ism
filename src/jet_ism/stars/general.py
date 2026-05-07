@@ -4,7 +4,9 @@ import pandas as pd
 import scipy as scp
 import h5py    # hdf5 format
 from pathlib import Path
-from .. import (unit_velocity, PROTONMASS, BOLTZMANN, mu, GAMMA, get_time_from_snap, get_center, unit_mass, unit_density, rho_to_numdensity, unit_time_in_megayr)
+from .. import (PROTONMASS, BOLTZMANN, mu, GAMMA,
+                 get_time_from_snap, get_center_vec,
+                 units_from_header)
 
 
 def get_mass(output_directory, onekpc=False):
@@ -24,14 +26,14 @@ def get_mass(output_directory, onekpc=False):
         except:
             break
     
-        time = get_time_from_snap(snap_data) * unit_time_in_megayr
-        try: 
+        time = get_time_from_snap(snap_data) * units_from_header(snap_data).time_in_myr
+        try:
             x,y,z = snap_data['PartType4/Coordinates'][:].T
             masses = snap_data['PartType4/Masses'][:]
-            center = get_center(snap_data)
-            
+            cx, cy, cz = get_center_vec(snap_data)
+
             if onekpc == True:
-                mask = ((x - center) > 500) & ((x - center) < 1500) & ((y - center) > 500) & ((y - center) < 1500) & ((z - center) > 500) & ((z - center) < 1500)
+                mask = ((x - cx) > 500) & ((x - cx) < 1500) & ((y - cy) > 500) & ((y - cy) < 1500) & ((z - cz) > 500) & ((z - cz) < 1500)
                 masses_stars.append([time, sum(masses[mask])])
             elif onekpc == False:
                 masses_stars.append([time, sum(masses)])
@@ -64,7 +66,7 @@ def get_full_info(output_directory, onekpc=False):
                 break
     
         x, y, z = snap_data['PartType0/Coordinates'][:].T
-        time = get_time_from_snap(snap_data) * unit_time_in_megayr
+        time = get_time_from_snap(snap_data) * units_from_header(snap_data).time_in_myr
         if onekpc == False:
             stars.append([time, sum(snap_data['PartType0/StarFormationRate'][:]), len(snap_data['PartType4/Masses'][:]), sum(snap_data['PartType4/Masses'][:]), sum(snap_data['PartType0/Masses'][:])])
         else:

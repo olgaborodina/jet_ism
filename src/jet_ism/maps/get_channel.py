@@ -18,7 +18,7 @@ from matplotlib.colors import ListedColormap,colorConverter
 from matplotlib.collections import LineCollection
 from mpl_toolkits.axes_grid1.anchored_artists import AnchoredSizeBar
 
-from .. import (unit_velocity, unit_time_in_megayr, PROTONMASS, BOLTZMANN, mu, GAMMA, get_time_from_snap, rho_to_numdensity, megayear)
+from .. import (unit_velocity, unit_time_in_megayr, PROTONMASS, BOLTZMANN, mu, GAMMA, get_time_from_snap, rho_to_numdensity, megayear, units_from_header)
 from .base import *
 from ..gas.general import *
 
@@ -79,12 +79,18 @@ def get_channel_jet_tracer(file, center, lbox, slab_width=None, jetcolumn=-1,
         slab_width = lbox
     
     part = h5py.File(file,'r')['PartType0']
+    if 'Jet_Tracer' not in part:
+        raise RuntimeError(
+            "Snapshot has no PartType0/Jet_Tracer field. "
+            "get_channel_jet_tracer (and overlap_jet/overlap_jet_contour/overlap2_jet_temp) "
+            "require the custom-jet Arepo run. TNG cutouts and standard Arepo snapshots don't have it."
+        )
     mask, gaspos= cut(part, center, lbox, slab_width, orientation)
-    
+
     gasm = part['Masses'][:][mask]
     gasvol = gasm / part['Density'][:][mask]
     gassl = smlfac * (gasvol ** (1/3))
-    
+
     gasjet = part['Jet_Tracer'][:][mask]
     if len(gasjet.shape) > 1:
         gasjet = gasjet[:, jetcolumn]    
@@ -242,7 +248,8 @@ def get_channel_sigma_velocity(file, center, lbox, slab_width=None,
     if slab_width is None:
         slab_width = lbox
 
-    part = h5py.File(file, 'r')['PartType0']
+    snap = h5py.File(file, 'r')
+    part = snap['PartType0']
     mask, gaspos = cut(part, center, lbox, slab_width, orientation)
 
     gasm = part['Masses'][:][mask]
@@ -260,8 +267,7 @@ def get_channel_sigma_velocity(file, center, lbox, slab_width=None,
     else:
         raise ValueError(f"orientation must be 'xy','xz','yz', got {orientation!r}")
 
-    # convert code velocity -> km/s
-    v_los = v_los * unit_velocity / 1e5
+    v_los = v_los * units_from_header(snap).velocity / 1e5
 
     if weight == 'mass':
         w = gasm

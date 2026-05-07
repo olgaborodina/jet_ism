@@ -3,7 +3,9 @@ import pandas as pd
 import scipy as scp
 import h5py    # hdf5 format
 from pathlib import Path
-from .. import (unit_velocity, PROTONMASS, BOLTZMANN, mu, GAMMA, get_time_from_snap, unit_mass, unit_density, rho_to_numdensity, unit_time_in_megayr, get_output_directory)
+from .. import (PROTONMASS, BOLTZMANN, mu, GAMMA,
+                 get_time_from_snap, get_output_directory,
+                 units_from_header)
 
 
 def get_sfr(output_directory, onekpc=False):
@@ -31,7 +33,7 @@ def get_sfr(output_directory, onekpc=False):
             except:
                 break
 
-        time = get_time_from_snap(snap_data) * unit_time_in_megayr
+        time = get_time_from_snap(snap_data) * units_from_header(snap_data).time_in_myr
         if onekpc == False:
             stars.append([time, sum(snap_data['PartType0/StarFormationRate'][:])])
         else:

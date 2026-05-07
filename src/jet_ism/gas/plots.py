@@ -5,7 +5,10 @@ import pandas as pd
 import scipy as scp
 import h5py    # hdf5 format
 from pathlib import Path
-from .. import (unit_velocity, unit_time_in_megayr, PROTONMASS, BOLTZMANN, mu, GAMMA, get_time_from_snap, get_time_title, rho_to_numdensity, _crop_img, _make_gif)
+from .. import (PROTONMASS, BOLTZMANN, mu, GAMMA,
+                 get_time_from_snap, get_time_title,
+                 _crop_img, _make_gif,
+                 units_from_header)
 
 from .general import (get_temp)
 
@@ -31,15 +34,15 @@ def t_histogram(output_directory, snapshot_numbers, colors=None, xmin=3.3, xmax=
         filename = "snap_%03d.hdf5" % (i_file)
         snap_data = h5py.File(output_directory + filename,'r')
         
-        time = get_time_from_snap(snap_data)
+        time = get_time_from_snap(snap_data) * units_from_header(snap_data).time_in_myr
         masses = snap_data['PartType0/Masses'][:]
         temperatures = get_temp(snap_data, GAMMA)
         if colors is None:
-            plt.hist(np.log10(temperatures), weights=masses, density=False, 
-                 bins=t_bins, alpha=0.9, linewidth=2., label="t=%.2f Myr"%(time * unit_time_in_megayr), histtype='step')
+            plt.hist(np.log10(temperatures), weights=masses, density=False,
+                 bins=t_bins, alpha=0.9, linewidth=2., label="t=%.2f Myr"%time, histtype='step')
         else:
-            plt.hist(np.log10(temperatures), weights=masses, density=False, 
-                 bins=t_bins, alpha=0.9, linewidth=2., label="t=%.2f Myr"%(time * unit_time_in_megayr), histtype='step', color=colors[i])
+            plt.hist(np.log10(temperatures), weights=masses, density=False,
+                 bins=t_bins, alpha=0.9, linewidth=2., label="t=%.2f Myr"%time, histtype='step', color=colors[i])
 
     plt.axvline(4.45, c='black', label='log T = 4.45')
     plt.legend(fontsize=12)
@@ -72,15 +75,16 @@ def n_histogram(output_directory, snapshot_numbers, colors=None, xmin=-5, xmax=5
         filename = "snap_%03d.hdf5" % (i_file)
         snap_data = h5py.File(output_directory + filename,'r')
         
-        time = get_time_from_snap(snap_data)
+        u = units_from_header(snap_data)
+        time = get_time_from_snap(snap_data) * u.time_in_myr
         masses = snap_data['PartType0/Masses'][:]
-        densities = snap_data['PartType0/Density'][:] * rho_to_numdensity
+        densities = snap_data['PartType0/Density'][:] * u.rho_to_numdensity
         if colors is None:
-            plt.hist(np.log10(densities), weights=masses, density=False, 
-                 bins=t_bins, alpha=0.9, linewidth=2., label="t=%.2f Myr"%(time * unit_time_in_megayr), histtype='step')
+            plt.hist(np.log10(densities), weights=masses, density=False,
+                 bins=t_bins, alpha=0.9, linewidth=2., label="t=%.2f Myr"%time, histtype='step')
         else:
-            plt.hist(np.log10(densities), weights=masses, density=False, 
-                 bins=t_bins, alpha=0.9, linewidth=2., label="t=%.2f Myr"%(time * unit_time_in_megayr), histtype='step', color=colors[i])
+            plt.hist(np.log10(densities), weights=masses, density=False,
+                 bins=t_bins, alpha=0.9, linewidth=2., label="t=%.2f Myr"%time, histtype='step', color=colors[i])
 
     plt.legend(fontsize=12)
     plt.xlim(xmin, xmax)
@@ -123,7 +127,7 @@ def t_histogram_different_dirs(output_directories, snapshot_number, labels, colo
             plt.hist(np.log10(temperatures), weights=masses, density=False, 
                  bins=t_bins, alpha=0.9, linewidth=2., histtype='step', label=labels[i], color=colors[i])
 
-    plt.title("t=%.2f Myr"%(time * unit_time_in_megayr))
+    plt.title("t=%.2f Myr"%(time * units_from_header(snap_data).time_in_myr))
     plt.axvline(4.45, c='black', label='log T = 4.45')
     plt.legend(fontsize=12)
     plt.xlim(xmin, xmax)
@@ -169,12 +173,13 @@ def phase_diagram(output_directory, snapshot_number, xmin=-3, xmax=8, ymin=0, ym
     
     fig, ax = plt.subplots(figsize=(5, 5))
     
+    u = units_from_header(snap_data)
     time = get_time_from_snap(snap_data)
     masses = snap_data['PartType0/Masses'][:]
-    densities = snap_data['PartType0/Density'][:] * rho_to_numdensity
+    densities = snap_data['PartType0/Density'][:] * u.rho_to_numdensity
     temperatures = get_temp(snap_data, GAMMA)
-    
-    volumes = masses / densities * rho_to_numdensity
+
+    volumes = masses / densities * u.rho_to_numdensity
     h = ax.hist2d(np.log10(densities), np.log10(temperatures), weights=masses, 
                   bins=[density_bins, temperature_bins], density=True, norm=mpl.colors.LogNorm(vmin, vmax))
     

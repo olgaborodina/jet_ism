@@ -104,7 +104,7 @@ class slice_snapshot:
 
         BoxSize = part['Header'].attrs['BoxSize']
         self.BoxSize = BoxSize
-        self.center = np.array([0.5 * BoxSize, 0.5 * BoxSize, 0.5 * BoxSize])
+        self.center = get_center_vec(part)
 
     def _time_title(self, t0=0):
         if abs(self.redshift) < 1e-6:
