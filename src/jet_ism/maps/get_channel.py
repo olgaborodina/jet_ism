@@ -301,6 +301,90 @@ def get_channel_sigma_velocity(file, center, lbox, slab_width=None,
     return channels
 
 
+def get_channel_sigma_velocity_coarse(file, center, lbox, slab_width=None,
+                                      coarse_size=None, orientation='xy',
+                                      weight='density_square'):
+    """
+    Coarse-grained line-of-sight velocity dispersion (km/s).
+
+    Particles in the slab are binned into n_bins x n_bins cells in the projected
+    plane, where n_bins = max(1, round(lbox / coarse_size)). Per bin, a weighted
+    standard deviation of the line-of-sight velocity is computed:
+        <v>   = Sum(w v) / Sum(w)
+        sigma = sqrt(Sum(w v^2)/Sum(w) - <v>^2)
+    Unlike get_channel_sigma_velocity (SPH-painted second moment), this measures
+    actual particle-to-particle dispersion within each cell, which is what you
+    want when a single kernel covers a single pixel and the painted dispersion
+    collapses to the v_los field.
+
+    Input: file (filename), center (3-vec), lbox (box length, same units as
+           Coordinates), slab_width (LOS depth, default lbox), coarse_size
+           (cell edge in box units, REQUIRED), orientation ('xy'|'xz'|'yz'),
+           weight ('mass' or 'density_square').
+    Output: channels (2, n_bins, n_bins): channels[0] = sum of weights per bin,
+            channels[1] = sigma_v in km/s.
+    """
+    if slab_width is None:
+        slab_width = lbox
+    if coarse_size is None or coarse_size <= 0:
+        raise ValueError("coarse_size (>0, in box units) is required")
+
+    n_bins = max(1, int(round(lbox / coarse_size)))
+
+    snap = h5py.File(file, 'r')
+    part = snap['PartType0']
+    mask, gaspos = cut(part, center, lbox, slab_width, orientation)
+
+    gasm = part['Masses'][:][mask]
+    gasdens = part['Density'][:][mask]
+
+    vx, vy, vz = part['Velocities'][:].T
+    if orientation == 'xy':
+        v_los = vz[mask]
+        d1, d2 = 0, 1
+    elif orientation == 'xz':
+        v_los = vy[mask]
+        d1, d2 = 0, 2
+    elif orientation == 'yz':
+        v_los = vx[mask]
+        d1, d2 = 1, 2
+    else:
+        raise ValueError(f"orientation must be 'xy','xz','yz', got {orientation!r}")
+
+    v_los = v_los * units_from_header(snap).velocity / 1e5
+
+    if weight == 'mass':
+        w = gasm
+    elif weight == 'density_square':
+        w = gasdens * gasdens
+    else:
+        raise NotImplementedError(f"weight {weight!r} not supported")
+
+    x = gaspos[:, d1]
+    y = gaspos[:, d2]
+    edges = np.linspace(-0.5 * lbox, 0.5 * lbox, n_bins + 1)
+
+    sum_w,   _, _ = np.histogram2d(x, y, bins=[edges, edges], weights=w)
+    sum_wv,  _, _ = np.histogram2d(x, y, bins=[edges, edges], weights=w * v_los)
+    sum_wv2, _, _ = np.histogram2d(x, y, bins=[edges, edges], weights=w * v_los * v_los)
+
+    nz = sum_w > 0
+    mean_v  = np.zeros_like(sum_w)
+    mean_v2 = np.zeros_like(sum_w)
+    mean_v[nz]  = sum_wv[nz]  / sum_w[nz]
+    mean_v2[nz] = sum_wv2[nz] / sum_w[nz]
+    sigma2 = mean_v2 - mean_v * mean_v
+    sigma2[sigma2 < 0] = 0
+    sigma = np.sqrt(sigma2)
+
+    # np.histogram2d returns (x_bins, y_bins) -> transpose to match imshow's
+    # convention used elsewhere in this module (row=y, col=x with origin='lower').
+    channels = np.zeros((2, n_bins, n_bins), dtype=sum_w.dtype)
+    channels[0] = sum_w.T
+    channels[1] = sigma.T
+    return channels
+
+
 def get_channel_sfr(file, center, lbox, slab_width=None, sfrcolumn=-1,
                     imsize=2000, smlfac=1.0, orientation='xy', weight='sfr'):
     """

@@ -672,6 +672,125 @@ class snapshot:
         return f
 
     
+    def overlap_sigma_velocity_coarse(self, lbox, coarse_size, slab_width=None,
+                                      orientation='xy', show=True, showbar='bottom',
+                                      range=(0, 300), vmin=None, vmax=None,
+                                      weight='density_square', center=None,
+                                      background=True,
+                                      t0=0, scalebar_size=None, scalebar_label=None,
+                                      savefig_file=None):
+        """
+        Coarse-grained line-of-sight velocity dispersion map (km/s) overlaid on
+        gas density+temp background. Both layers are rendered at the coarse-grid
+        resolution n_bins = max(1, round(lbox / coarse_size)) so that the
+        per-bin dispersion is a true particle-level statistic rather than the
+        per-kernel painted second moment of overlap_sigma_velocity.
+
+        Parameters
+        ----------
+        lbox: box length
+        coarse_size: cell edge in box units (REQUIRED; defines n_bins via lbox)
+        slab_width: projection depth, default lbox
+        orientation: 'xy','yz','xz'
+        showbar: 'bottom' | 'right' | 'none' | 'blank'
+        range: linear color range for sigma_v in km/s, default (0, 300)
+        vmin, vmax: log color range for the background density; default = 1/99 percentiles
+        weight: 'mass' or 'density_square'
+        center: center of the box; default = self.center
+        t0: time offset for the title in Myr
+        """
+        _check_showbar(showbar)
+        if coarse_size is None or coarse_size <= 0:
+            raise ValueError("coarse_size (>0, in box units) is required")
+        BoxSize = self.BoxSize
+        if center is None:
+            center = self.center
+        if scalebar_size is None:
+            scalebar_size = _nice_scalebar_size(lbox)
+        if scalebar_label is None:
+            scalebar_label = f'{scalebar_size:g}'
+
+        n_bins = max(1, int(round(lbox / coarse_size)))
+        cn0 = np.ones((n_bins, n_bins)) * 1e-6
+        t_low, t_up = 2.0, 7.0
+        sv_low, sv_up = range[0], range[1]
+
+        # coarse-grained sigma_v
+        fg = get_channel_sigma_velocity_coarse(self.fn, center=center, lbox=lbox,
+                                               slab_width=slab_width, coarse_size=coarse_size,
+                                               orientation=orientation, weight=weight)
+        img2 = velmap(color.N(fg[1], range=(sv_low, sv_up)),
+                      color.NL(cn0, range=(-7, -6)))
+
+        if background:
+            # gas rho temp background at the coarse resolution
+            bg = get_channel_gas_rhotemp(self.fn, center=center, lbox=lbox, slab_width=slab_width,
+                                         imsize=n_bins, orientation=orientation)
+            x = bg[0][bg[0] > 0]
+            vmin0, vmax0 = (np.log10(np.percentile(x, 1)), np.log10(np.percentile(x, 99))) if x.size else (-5, 0)
+            if vmin is None:
+                vmin = vmin0
+            if vmax is None:
+                vmax = vmax0
+            img1 = color.CoolWarm(color.NL(bg[1], range=(t_low, t_up)),
+                                  color.NL(bg[0], range=(vmin, vmax)))
+            scale = color.N(fg[1], range=(sv_low, sv_up))
+            img = overlay(img1, img2, 2 * np.nan_to_num(scale))
+        else:
+            if vmin is None: vmin = -5
+            if vmax is None: vmax = 0
+            img = img2
+
+        density_array = 10 ** np.linspace(vmin, vmax, 100)
+        sv_array = np.linspace(sv_low, sv_up, 100)
+        Density_cmap, SV_cmap = np.meshgrid(density_array, sv_array, indexing='ij')
+        cbar_sv = velmap(color.N(SV_cmap, range=(sv_low, sv_up)),
+                         color.NL(np.ones_like(Density_cmap) * 1e-6, range=(-7, -6)))
+
+        if showbar == 'bottom':
+            f, axes = plt.subplots(2, 1, height_ratios=[0.93, 0.2], figsize=(5.2, 5 / 0.7))
+            f.subplots_adjust(hspace=0.3)
+            axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower', interpolation='nearest')
+            axes[0].set_title(self._time_title(t0) + f'  ($n_{{bins}}$={n_bins})', fontsize=14)
+            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            axes[0].set_xticks([]); axes[0].set_yticks([])
+
+            axes[1].imshow(cbar_sv, extent=[sv_low, sv_up, sv_low, sv_up], aspect=0.055)
+            axes[1].set_xlabel(r'$\sigma_v$ [km s$^{-1}$]', labelpad=2)
+            axes[1].set_yticks([])
+        elif showbar == 'right':
+            f, axes = plt.subplots(1, 2, figsize=(7, 5), width_ratios=[0.4, 0.1])
+            axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower', interpolation='nearest')
+            axes[0].set_title(self._time_title(t0) + f'  ($n_{{bins}}$={n_bins})', fontsize=14)
+            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            axes[0].set_xticks([]); axes[0].set_yticks([])
+
+            axes[1].imshow(np.transpose(cbar_sv, axes=(1, 0, 2)),
+                           extent=[sv_low, sv_up, sv_up, sv_low], aspect='auto')
+            axes[1].set_ylabel(r'$\sigma_v$ [km s$^{-1}$]', labelpad=4)
+            axes[1].set_xticks([])
+            axes[1].yaxis.tick_right()
+            axes[1].yaxis.set_label_position('right')
+        elif showbar == 'none':
+            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower', interpolation='nearest')
+            ax.set_title(self._time_title(t0) + f'  ($n_{{bins}}$={n_bins})', fontsize=14)
+            add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+            ax.set_xticks([]); ax.set_yticks([])
+        elif showbar == 'blank':
+            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower', interpolation='nearest')
+            ax.set_xticks([]); ax.set_yticks([])
+
+        if savefig_file is not None:
+            plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
+        if show == True:
+            plt.show()
+        else:
+            plt.close()
+        return f
+
+
     def overlap_sfr(self, lbox, slab_width=None, imsize=2000, orientation='xy', showbar='bottom',
                     show=True, range=(-5, 0), vmin=None, vmax=None, weight='sfr', center=None,
                     t0=0, scalebar_size=None, scalebar_label=None, savefig_file=None):
