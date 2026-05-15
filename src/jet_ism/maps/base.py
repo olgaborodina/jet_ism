@@ -48,7 +48,7 @@ def make_colormap(cmap_name):
     return color.Colormap(x[:,0:3])
 
 
-jetmap = make_colormap('cubehelix')
+jetmap = make_colormap('plasma')
 shockmap = make_colormap('autumn')
 sfrmap = make_colormap('rainbow')
 velmap = make_colormap('coolwarm')

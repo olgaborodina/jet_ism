@@ -18,6 +18,7 @@ __all__ = [
     'PROTONMASS', 'BOLTZMANN', 'GRAVITY', 'LIGHTSPEED', 'sigma_T', 'sigma_B', 'rho_to_numdensity', 'GAMMA',
     'TEMP_HOT_MIN', 'TEMP_WARM_MIN',
     'SnapshotUnits', 'units_from_header', 'is_cutout',
+    'make_gif',
 ]
 
 # Global constants
@@ -156,26 +157,76 @@ def _crop_img(im):
     im = im.crop((left, top, right, bottom))
     return im
 
-def _make_gif(ifilename, ofilename, timestep=4):
+def _make_gif(ifilename, ofilename, timestep=4, crop=True):
     """
-    Create a gif from the images in the given directory
-    Input: ifilename (string, location of the input files with asterisks, e.g. 'figures/*.png')
-           ofilename (string, location of the output file, e.g. 'figures/animation.gif')
-           timestep (integer, time between frames in the gif in ms, default is 4)
-    Output: None
+    Build a GIF from frames matching ``ifilename`` and write it to ``ofilename``.
+
+    Internal core used by ``make_gif`` and the package-internal ``*_gif`` helpers
+    that build the input/output paths themselves.
+
+    Input: ifilename (string, glob pattern for input frames, e.g. 'figures/*.png')
+           ofilename (string, output gif path)
+           timestep (int, per-frame duration scaling — passed to PIL as
+                     ``len(imgs) * timestep``)
+           crop (bool, apply the default border crop to each frame)
+    Output: ofilename (str)
     """
     imgs = natsorted(glob.glob(ifilename))
-    
+    if not imgs:
+        raise FileNotFoundError(f'no frames matched: {ifilename}')
+
     frames = []
-    
     for i in imgs:
-        new_frame = Image.open(i)
-        frames.append(_crop_img(new_frame))
-    
+        frame = Image.open(i)
+        if crop:
+            frame = _crop_img(frame)
+        frames.append(frame)
+
     frames[0].save(ofilename, format='GIF',
                    append_images=frames[1:],
                    save_all=True,
                    duration=len(imgs) * timestep, loop=0)
+    return ofilename
+
+
+def make_gif(figures_directory, prefix=None, timestep=4, crop=True, ext='png'):
+    """
+    Loop through PNG files matching a prefix and build a GIF.
+
+    Two calling styles:
+      make_gif('/path/dir', 'temp_map10_5')   -> reads /path/dir/temp_map10_5*.png,
+                                                 writes /path/dir/temp_map10_5.gif
+      make_gif('/path/dir/temp_map10_5*.png') -> reads that glob, writes the same
+                                                 path with .gif extension
+
+    Parameters
+    ----------
+    figures_directory : str
+        Directory containing the PNG frames, OR a full glob pattern if prefix is None.
+    prefix : str, optional
+        Filename prefix; combined as f'{figures_directory}/{prefix}*.{ext}'.
+        If None, figures_directory is treated as a glob pattern.
+    timestep : int
+        Per-frame duration scaling factor (passed to PIL as len(imgs) * timestep).
+    crop : bool
+        If True, apply the default border crop to each frame.
+    ext : str
+        Extension for the input frames (default 'png').
+
+    Returns
+    -------
+    str
+        Path to the written gif.
+    """
+    if prefix is None:
+        ifilename = figures_directory
+        stem = ifilename.rsplit('.', 1)[0].rstrip('*')
+        ofilename = stem.rstrip('_-') + '.gif'
+    else:
+        ifilename = f'{figures_directory.rstrip("/")}/{prefix}*.{ext}'
+        ofilename = f'{figures_directory.rstrip("/")}/{prefix}.gif'
+
+    return _make_gif(ifilename, ofilename, timestep=timestep, crop=crop)
 
 def weighted_std(values, weights=None):
     """

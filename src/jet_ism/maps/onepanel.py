@@ -47,7 +47,7 @@ class snapshot:
         else:
             return r'$z=$%.4f' % self.redshift
 
-    def overlap_jet(self, lbox, slab_width=None, imsize=2000, orientation='xy',
+    def overlap_jet(self, lbox, slab_width=None, imsize=2000, orientation='xy', showbar='bottom',
                     show=True, range=(-5,0), vmin=None, vmax=None, center=None,
                     t0=0, scalebar_size=None, scalebar_label=None, savefig_file=None):
         """
@@ -59,12 +59,14 @@ class snapshot:
         slab_width: projection depth
         orientation: projection of 'xy','yz','xz'
         imsize: Npixel of the image
+        showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
         show: whether to show the plot, boolean, default True
         range: color range for the jet map in log scale, default (-5,0)
         vmin, vmax: color range for the density map in log scale, default None (1 and 99 percentiles)
         center: center of the box, default None (box center)
         t0: time offset for the title in Myr, default 0
         """
+        _check_showbar(showbar)
         BoxSize = self.BoxSize
         if center is None:
             center = self.center
@@ -76,7 +78,8 @@ class snapshot:
         cn0 = np.ones((imsize,imsize)) * 1e-6 # dens placeholder
         cn1 = np.ones((imsize,imsize)) * 1e4 # temp placeholder
         t_low, t_up = 2.0, 7.0 # 1e2K, 1e7K
-        
+        jmin, jmax = range
+
         # gas rho temp
         channels = get_channel_gas_rhotemp(self.fn,center=center,lbox=lbox,slab_width=slab_width,
                                    imsize=imsize,orientation=orientation)
@@ -87,21 +90,67 @@ class snapshot:
         if vmax == None:
             vmax = vmax0
         img1 = color.CoolWarm(color.NL(cn1, range=(t_low, t_up)), color.NL(channels[0], range=(vmin, vmax)))
-        
+
         # jet tracer
         channels = get_channel_jet_tracer(self.fn, center=center, lbox=lbox, slab_width=slab_width,
                                           imsize=imsize, jetcolumn=-1, orientation=orientation)
-        img2 = jetmap(color.NL(channels[1], range=range), color.NL(cn0, range=(-7, -6)))
-        
-        #---------
-        f,ax = plt.subplots(1,1,figsize=(5, 5))
-        scale = color.NL(channels[1], range=range)
+        img2 = jetmap(color.NL(channels[1], range=(jmin, jmax)), color.NL(cn0, range=(-7, -6)))
+
+        scale = color.NL(channels[1], range=(jmin, jmax))
         img = overlay(img1, img2, 2 * np.nan_to_num(scale))
-        
-        ax.imshow(img, extent=[0, lbox, 0, lbox],origin='lower')
-        ax.set_xlabel('pc', fontsize=15)
-        ax.set_title(self._time_title(t0), fontsize=18)
-        add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+
+        # colorbars: jet tracer and density (mirrors manypanels)
+        density_array = 10 ** np.linspace(vmin, vmax, 100)
+        jet_array = 10 ** np.linspace(jmin, jmax, 100)
+        Density_cmap, Jet_cmap = np.meshgrid(density_array, jet_array, indexing='ij')
+        cbar_jet = jetmap(color.NL(Jet_cmap, range=(jmin, jmax)), color.NL(np.ones_like(Density_cmap) * 1e-6, range=(-7, -6)))
+        cbar_density = color.CoolWarm(color.NL(np.ones_like(Density_cmap) * 10 ** np.mean([t_low, t_up]), range=(t_low, t_up)), color.NL(Density_cmap.T, range=(vmin, vmax)))
+
+        #---------
+        if showbar == 'bottom':
+            f, axes = plt.subplots(3, 1, height_ratios=[0.92, 0.05, 0.05], figsize=(5.2, 5 / 0.7))
+            f.subplots_adjust(hspace=0.4)
+            axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
+            axes[0].set_title(self._time_title(t0), fontsize=18)
+            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            axes[0].set_xticks([]); axes[0].set_yticks([])
+
+            axes[1].imshow(cbar_jet, extent=[jmin, jmax, jmin, jmax], aspect=0.055)
+            axes[1].set_xlabel(r'$\log X_\mathrm{jet}$', labelpad=2, fontsize=13)
+            axes[1].set_yticks([])
+
+            axes[2].imshow(cbar_density, extent=[vmin, vmax, vmin, vmax], aspect=0.055)
+            axes[2].set_xlabel(r'log $\rho$ [$M_\odot$ pc$^{-2}$]', labelpad=2, fontsize=13)
+            axes[2].set_yticks([])
+        elif showbar == 'right':
+            f, axes = plt.subplots(1, 3, figsize=(7.5, 5), width_ratios=[0.4, 0.05, 0.05])
+            f.subplots_adjust(wspace=0.5)
+            axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
+            axes[0].set_title(self._time_title(t0), fontsize=18)
+            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            axes[0].set_xticks([]); axes[0].set_yticks([])
+
+            axes[1].imshow(np.transpose(cbar_jet, axes=(1, 0, 2)), extent=[jmin, jmax, jmax, jmin], aspect=18)
+            axes[1].set_ylabel(r'$\log X_\mathrm{jet}$', labelpad=2)
+            axes[1].set_xticks([])
+            axes[1].yaxis.tick_right()
+            axes[1].yaxis.set_label_position('right')
+
+            axes[2].imshow(np.transpose(cbar_density, axes=(1, 0, 2)), extent=[vmin, vmax, vmax, vmin], aspect=18)
+            axes[2].set_ylabel(r'log $\rho$ [$M_\odot$ pc$^{-2}$]', labelpad=2)
+            axes[2].set_xticks([])
+            axes[2].yaxis.tick_right()
+            axes[2].yaxis.set_label_position('right')
+        elif showbar == 'none':
+            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
+            ax.set_title(self._time_title(t0), fontsize=18)
+            add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+            ax.set_xticks([]); ax.set_yticks([])
+        elif showbar == 'blank':
+            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
+            ax.set_xticks([]); ax.set_yticks([])
 
         if savefig_file is not None:
             plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
@@ -111,24 +160,26 @@ class snapshot:
             plt.close()
         return f
 
-    def overlap_shock(self, lbox, slab_width=None, imsize=2000, orientation='xy',
+    def overlap_shock(self, lbox, slab_width=None, imsize=2000, orientation='xy', showbar='bottom',
                         show=True, range=(-3.5, -1.8), vmin=None, vmax=None, center=None,
                         t0=0, scalebar_size=None, scalebar_label=None, savefig_file=None):
         """
         plot shock map overlaid on top of gas density+temp map
-        
+
         Parameters
         ----------
         lbox: box length
         slab_width: projection depth
         orientation: projection of 'xy','yz','xz'
         imsize: Npixel of the image
+        showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
         show: whether to show the plot, boolean, default True
         range: color range for the shock map in log scale, default (-3.5, -1.8)
         vmin, vmax: color range for the density map in log scale, default None (1 and 99 percentiles)
         center: center of the box, default None (box center)
         t0: time offset for the title in Myr, default 0
         """
+        _check_showbar(showbar)
         BoxSize = self.BoxSize
         if center is None:
             center = self.center
@@ -140,6 +191,7 @@ class snapshot:
         cn0 = np.ones((imsize, imsize))*1e-6 # dens placeholder
         cn1 = np.ones((imsize, imsize))*1e4 # temp placeholder
         t_low, t_up = 2.0, 7.0 # 1e2K, 1e7K
+        smin, smax = range
 
         # gas rho temp
         channels = get_channel_gas_rhotemp(self.fn, center=center, lbox=lbox, slab_width=slab_width,
@@ -156,18 +208,51 @@ class snapshot:
         # shock
         channels = get_channel_shock(self.fn, center=center, lbox=lbox, slab_width=slab_width,
                                           imsize=imsize, shockcolumn=-1, orientation=orientation)
-        img2 = shockmap(color.NL(channels[0], range=range), color.NL(cn0, range=(-7, -6)))
+        img2 = shockmap(color.NL(channels[0], range=(smin, smax)), color.NL(cn0, range=(-7, -6)))
 
-        print(channels[0].min(), channels[0].max())
-        #---------
-        f, ax = plt.subplots(1, 1, figsize=(5, 5))
-        scale = color.NL(channels[0], range=range)
+        scale = color.NL(channels[0], range=(smin, smax))
         img = overlay(img1, img2, 2 * np.nan_to_num(scale))
 
-        ax.imshow(img,extent=[0, lbox, 0, lbox], origin='lower')
-        ax.set_xlabel('pc', fontsize=15)
-        ax.set_title(self._time_title(t0), fontsize=18)
-        add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+        # shock colorbar
+        density_array = 10 ** np.linspace(vmin, vmax, 100)
+        shock_array = 10 ** np.linspace(smin, smax, 100)
+        Density_cmap, Shock_cmap = np.meshgrid(density_array, shock_array, indexing='ij')
+        cbar_shock = shockmap(color.NL(Shock_cmap, range=(smin, smax)), color.NL(np.ones_like(Density_cmap) * 1e-6, range=(-7, -6)))
+
+        #---------
+        if showbar == 'bottom':
+            f, axes = plt.subplots(2, 1, height_ratios=[0.93, 0.2], figsize=(5.2, 5 / 0.7))
+            f.subplots_adjust(hspace=0.3)
+            axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
+            axes[0].set_title(self._time_title(t0), fontsize=18)
+            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            axes[0].set_xticks([]); axes[0].set_yticks([])
+
+            axes[1].imshow(cbar_shock, extent=[smin, smax, smin, smax], aspect=0.32)
+            axes[1].set_xlabel(r'log shock dissipation', labelpad=2)
+            axes[1].set_yticks([])
+        elif showbar == 'right':
+            f, axes = plt.subplots(1, 2, figsize=(7, 5), width_ratios=[0.4, 0.1])
+            axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
+            axes[0].set_title(self._time_title(t0), fontsize=18)
+            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            axes[0].set_xticks([]); axes[0].set_yticks([])
+
+            axes[1].imshow(np.transpose(cbar_shock, axes=(1, 0, 2)), extent=[smin, smax, smax, smin], aspect=4.1)
+            axes[1].set_ylabel(r'log shock dissipation', labelpad=4)
+            axes[1].set_xticks([])
+            axes[1].yaxis.tick_right()
+            axes[1].yaxis.set_label_position('right')
+        elif showbar == 'none':
+            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
+            ax.set_title(self._time_title(t0), fontsize=18)
+            add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+            ax.set_xticks([]); ax.set_yticks([])
+        elif showbar == 'blank':
+            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
+            ax.set_xticks([]); ax.set_yticks([])
 
         if savefig_file is not None:
             plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
@@ -587,24 +672,26 @@ class snapshot:
         return f
 
     
-    def overlap_sfr(self, lbox, slab_width=None, imsize=2000, orientation='xy', show=True,
-                    range=(-5, 0), vmin=None, vmax=None, weight='sfr', center=None,
+    def overlap_sfr(self, lbox, slab_width=None, imsize=2000, orientation='xy', showbar='bottom',
+                    show=True, range=(-5, 0), vmin=None, vmax=None, weight='sfr', center=None,
                     t0=0, scalebar_size=None, scalebar_label=None, savefig_file=None):
         """
         plot SFR map overlaid on top of gas density+temp map
-        
+
         Parameters
         ----------
         lbox: box length
         slab_width: projection depth
         orientation: projection of 'xy','yz','xz'
         imsize: Npixel of the image
+        showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
         show: whether to show the plot, boolean, default True
         range: color range for the SFR map in log scale, default (-5,0)
         vmin, vmax: color range for the density map in log scale, default None (1 and 99 percentiles)
         weight: weighting for the SFR map, 'mass' or 'sfr', default 'sfr'
         t0: time offset for the title in Myr, default 0
         """
+        _check_showbar(showbar)
         BoxSize = self.BoxSize
         if center is None:
             center = self.center
@@ -616,6 +703,7 @@ class snapshot:
         cn0 = np.ones((imsize,imsize)) * 1e-6 # dens placeholder
         cn1 = np.ones((imsize,imsize)) * 1e4 # temp placeholder
         t_low, t_up = 2.0, 7.0 # 1e2K, 1e7K
+        smin, smax = range
 
         # gas rho temp
         channels = get_channel_gas_rhotemp(self.fn, center=center, lbox=lbox, slab_width=slab_width,
@@ -631,33 +719,67 @@ class snapshot:
         # SFR
         channels = get_channel_sfr(self.fn, center=center, lbox=lbox, slab_width=slab_width,
                                           imsize=imsize, sfrcolumn=-1, orientation=orientation, weight=weight)
-        img2 = sfrmap(color.NL(channels[1], range=range), color.NL(cn0, range=(-7, -6)))
+        img2 = sfrmap(color.NL(channels[1], range=(smin, smax)), color.NL(cn0, range=(-7, -6)))
 
-        #---------
-        f,ax = plt.subplots(1, 1, figsize=(5,5))
-        scale = color.NL(channels[1], range=range)
+        scale = color.NL(channels[1], range=(smin, smax))
         img = overlay(img1, img2, 2 * np.nan_to_num(scale))
 
-        ax.imshow(img, extent=[0, lbox, 0, lbox],origin='lower')
-        ax.set_xlabel('pc', fontsize=15)
-        ax.set_title(self._time_title(t0), fontsize=18)
-        add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+        # SFR colorbar
+        density_array = 10 ** np.linspace(vmin, vmax, 100)
+        sfr_array = 10 ** np.linspace(smin, smax, 100)
+        Density_cmap, Sfr_cmap = np.meshgrid(density_array, sfr_array, indexing='ij')
+        cbar_sfr = sfrmap(color.NL(Sfr_cmap, range=(smin, smax)), color.NL(np.ones_like(Density_cmap) * 1e-6, range=(-7, -6)))
+
+        #---------
+        if showbar == 'bottom':
+            f, axes = plt.subplots(2, 1, height_ratios=[0.93, 0.2], figsize=(5.2, 5 / 0.7))
+            f.subplots_adjust(hspace=0.3)
+            axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
+            axes[0].set_title(self._time_title(t0), fontsize=18)
+            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            axes[0].set_xticks([]); axes[0].set_yticks([])
+
+            axes[1].imshow(cbar_sfr, extent=[smin, smax, smin, smax], aspect=0.32)
+            axes[1].set_xlabel(r'log SFR', labelpad=2)
+            axes[1].set_yticks([])
+        elif showbar == 'right':
+            f, axes = plt.subplots(1, 2, figsize=(7, 5), width_ratios=[0.4, 0.1])
+            axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
+            axes[0].set_title(self._time_title(t0), fontsize=18)
+            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            axes[0].set_xticks([]); axes[0].set_yticks([])
+
+            axes[1].imshow(np.transpose(cbar_sfr, axes=(1, 0, 2)), extent=[smin, smax, smax, smin], aspect=4.1)
+            axes[1].set_ylabel(r'log SFR', labelpad=4)
+            axes[1].set_xticks([])
+            axes[1].yaxis.tick_right()
+            axes[1].yaxis.set_label_position('right')
+        elif showbar == 'none':
+            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
+            ax.set_title(self._time_title(t0), fontsize=18)
+            add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+            ax.set_xticks([]); ax.set_yticks([])
+        elif showbar == 'blank':
+            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
+            ax.set_xticks([]); ax.set_yticks([])
 
         if savefig_file is not None:
             plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
         if show == True:
             plt.show()
-        else: 
+        else:
             plt.close()
         return f
 
 
-    def overlap_random(self, mask_random, lbox, slab_width=None, imsize=2000, orientation='xy', show=True,
-                        range=(-5,0), vmin=-2, vmax=2, center=None,
+    def overlap_random(self, mask_random, lbox, slab_width=None, imsize=2000, orientation='xy', showbar='bottom',
+                        show=True, range=(-5,0), vmin=-2, vmax=2, center=None,
                         t0=0, scalebar_size=None, scalebar_label=None, savefig_file=None):
         """
         plot map of a random mask overlaid on top of gas density+temp map
-        
+
         Parameters
         ----------
         mask_random: boolean array of the random mask, shape (number of gas particles in snapshot file)
@@ -665,11 +787,13 @@ class snapshot:
         slab_width: projection depth
         orientation: projection of 'xy','yz','xz'
         imsize: Npixel of the image
+        showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
         show: whether to show the plot, boolean, default True
         range: color range for the random map in log scale, default (-5,0)
         vmin, vmax: color range for the density map in log scale, default None (1 and 99 percentiles)
         t0: time offset for the title in Myr, default 0
         """
+        _check_showbar(showbar)
         BoxSize = self.BoxSize
         if center is None:
             center = self.center
@@ -681,6 +805,7 @@ class snapshot:
         cn0 = np.ones((imsize, imsize))*1e-6 # dens placeholder
         cn1 = np.ones((imsize, imsize))*1e4 # temp placeholder
         t_low, t_up = 2.0, 7.0 # 1e2K, 1e7K
+        rmin, rmax = range
 
         # gas rho temp
         channels = get_channel_gas_rhotemp(self.fn, center=center, lbox=lbox, slab_width=slab_width,
@@ -696,23 +821,57 @@ class snapshot:
         # random field
         channels = get_channel_random(self.fn, mask_random, center=center, lbox=lbox, slab_width=slab_width,
                                           imsize=imsize, orientation=orientation)
-        img2 = sfrmap(color.NL(channels[1], range=range), color.NL(cn0, range=(-7, -6)))
+        img2 = sfrmap(color.NL(channels[1], range=(rmin, rmax)), color.NL(cn0, range=(-7, -6)))
 
-        #---------
-        f,ax = plt.subplots(1, 1, figsize=(5, 5))
-        scale = color.NL(channels[1], range=range)
+        scale = color.NL(channels[1], range=(rmin, rmax))
         img = overlay(img1, img2, 2 * np.nan_to_num(scale))
 
-        ax.imshow(img,extent=[0, lbox, 0, lbox],origin='lower')
-        ax.set_xlabel('pc', fontsize=15)
-        ax.set_title(self._time_title(t0), fontsize=18)
-        add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+        # random field colorbar
+        density_array = 10 ** np.linspace(vmin, vmax, 100)
+        r_array = 10 ** np.linspace(rmin, rmax, 100)
+        Density_cmap, R_cmap = np.meshgrid(density_array, r_array, indexing='ij')
+        cbar_random = sfrmap(color.NL(R_cmap, range=(rmin, rmax)), color.NL(np.ones_like(Density_cmap) * 1e-6, range=(-7, -6)))
+
+        #---------
+        if showbar == 'bottom':
+            f, axes = plt.subplots(2, 1, height_ratios=[0.93, 0.2], figsize=(5.2, 5 / 0.7))
+            f.subplots_adjust(hspace=0.3)
+            axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
+            axes[0].set_title(self._time_title(t0), fontsize=18)
+            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            axes[0].set_xticks([]); axes[0].set_yticks([])
+
+            axes[1].imshow(cbar_random, extent=[rmin, rmax, rmin, rmax], aspect=0.32)
+            axes[1].set_xlabel(r'log random', labelpad=2)
+            axes[1].set_yticks([])
+        elif showbar == 'right':
+            f, axes = plt.subplots(1, 2, figsize=(7, 5), width_ratios=[0.4, 0.1])
+            axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
+            axes[0].set_title(self._time_title(t0), fontsize=18)
+            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            axes[0].set_xticks([]); axes[0].set_yticks([])
+
+            axes[1].imshow(np.transpose(cbar_random, axes=(1, 0, 2)), extent=[rmin, rmax, rmax, rmin], aspect=4.1)
+            axes[1].set_ylabel(r'log random', labelpad=4)
+            axes[1].set_xticks([])
+            axes[1].yaxis.tick_right()
+            axes[1].yaxis.set_label_position('right')
+        elif showbar == 'none':
+            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
+            ax.set_title(self._time_title(t0), fontsize=18)
+            add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+            ax.set_xticks([]); ax.set_yticks([])
+        elif showbar == 'blank':
+            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
+            ax.set_xticks([]); ax.set_yticks([])
 
         if savefig_file is not None:
             plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
         if show == True:
             plt.show()
-        else: 
+        else:
             plt.close()
         return f
 
