@@ -8,7 +8,7 @@ from matplotlib import font_manager as fm
 from mpl_toolkits.axes_grid1.anchored_artists import AnchoredSizeBar
 
 from gaepsi2 import color
-from .base import _check_showbar, _nice_scalebar_size, add_scalebar, shockmap, velmap, overlay
+from .base import _check_showbar, _nice_scalebar_size, add_scalebar, jetmap, shockmap, velmap, overlay
 from ..gas.general import get_temp, calculate_thermal_pressure
 from scipy.spatial import cKDTree
 
@@ -117,6 +117,12 @@ class slice_snapshot:
         """
         Compute a 2D nearest-neighbor slice of a per-PartType0 field via
         inspector_gadget Simulation.get_Aslice. Returns a (imsize, imsize) ndarray.
+
+        Orientation note: get_Aslice returns grid indexed [i_axis0, i_axis1]
+        (first axis listed -> rows). The gaepsi overlap_* maps render with
+        the first slice axis on the *image horizontal* (so for 'xy' the
+        simulation X runs left-right). We transpose here so the slice maps
+        match that orientation.
         """
         sn = Simulation(self.fn)
         if center is None:
@@ -130,7 +136,7 @@ class slice_snapshot:
         box = np.array([lbox, lbox])
         result = sn.get_Aslice(field_values, res=imsize, box=box,
                                center=slice_center, axis=axes)
-        return result['grid']
+        return result['grid'].T
 
     def slice_temp(self, lbox, z_offset=0, imsize=2000, orientation='xy',
                    showbar='bottom', show=True, savefig_file=None, t0=0,
@@ -222,6 +228,135 @@ class slice_snapshot:
             plt.close()
         return f
 
+    def slice_jet(self, lbox, z_offset=0, imsize=2000, orientation='xy',
+                  showbar='bottom', show=True, savefig_file=None, t0=0,
+                  range=(-5, 0), vmin=None, vmax=None, center=None,
+                  scalebar_size=None, scalebar_label=None):
+        """
+        plot Jet_Tracer in a slice plane on a density background (analog of overlap_jet).
+
+        Parameters
+        ----------
+        lbox: box length
+        z_offset: offset along the perpendicular axis from center, default 0
+        imsize: Npixel of the image
+        orientation: projection of 'xy','yz','xz'
+        showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
+        show: whether to show the plot, boolean, default True
+        savefig_file: filename to save the figure, default None (not saving)
+        t0: time offset for the title in Myr, default 0
+        range: log10 color range for the jet tracer, default (-5, 0)
+        vmin, vmax: log10 color range for the density in cm^-3, default None
+                    (1 and 99 percentiles of the slice)
+        center: center of the box, default None (box center)
+        """
+        _check_showbar(showbar)
+        if center is None:
+            center = self.center
+        if scalebar_size is None:
+            scalebar_size = _nice_scalebar_size(lbox)
+        if scalebar_label is None:
+            scalebar_label = f'{scalebar_size:g}'
+
+        part = h5py.File(self.fn, 'r')
+        if 'Jet_Tracer' not in part['PartType0']:
+            raise RuntimeError(
+                "Snapshot has no PartType0/Jet_Tracer field. slice_jet "
+                "requires the custom-jet Arepo run; TNG cutouts and standard "
+                "Arepo snapshots don't have it."
+            )
+        gasjet = part['PartType0/Jet_Tracer'][:]
+        if gasjet.ndim > 1:
+            gasjet = gasjet[:, -1]
+        gasn = part['PartType0/Density'][:] * self.rho_to_numdensity
+
+        jet_grid = self._slice_field(gasjet, lbox, imsize=imsize, orientation=orientation,
+                                     center=center, z_offset=z_offset)
+        n_grid = self._slice_field(gasn, lbox, imsize=imsize, orientation=orientation,
+                                   center=center, z_offset=z_offset)
+
+        jmin, jmax = range
+        t_low, t_up = 2.0, 7.0
+        cn0 = np.ones((imsize, imsize)) * 1e-6
+        cn1 = np.ones((imsize, imsize)) * 1e4
+
+        x = n_grid[n_grid > 0]
+        vmin0, vmax0 = np.log10(np.percentile(x, 1)), np.log10(np.percentile(x, 99))
+        if vmin is None:
+            vmin = vmin0
+        if vmax is None:
+            vmax = vmax0
+
+        img1 = color.CoolWarm(color.NL(cn1, range=(t_low, t_up)),
+                              color.NL(n_grid, range=(vmin, vmax)))
+        jet_for_paint = np.maximum(jet_grid, 1e-20)
+        img2 = jetmap(color.NL(jet_for_paint, range=(jmin, jmax)),
+                      color.NL(cn0, range=(-7, -6)))
+        scale = color.NL(jet_for_paint, range=(jmin, jmax))
+        img = overlay(img1, img2, 2 * np.nan_to_num(scale))
+
+        density_array = 10 ** np.linspace(vmin, vmax, 100)
+        jet_array = 10 ** np.linspace(jmin, jmax, 100)
+        Density_cmap, Jet_cmap = np.meshgrid(density_array, jet_array, indexing='ij')
+        cbar_jet = jetmap(color.NL(Jet_cmap, range=(jmin, jmax)),
+                          color.NL(np.ones_like(Density_cmap) * 1e-6, range=(-7, -6)))
+        cbar_density = color.CoolWarm(
+            color.NL(np.ones_like(Density_cmap) * 10 ** np.mean([t_low, t_up]), range=(t_low, t_up)),
+            color.NL(Density_cmap.T, range=(vmin, vmax)))
+
+        if showbar == 'bottom':
+            f, axes = plt.subplots(3, 1, height_ratios=[0.92, 0.05, 0.05], figsize=(5.2, 5 / 0.7))
+            f.subplots_adjust(hspace=0.4)
+            axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
+            axes[0].set_title(self._time_title(t0), fontsize=18)
+            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            axes[0].set_xticks([]); axes[0].set_yticks([])
+
+            axes[1].imshow(cbar_jet, extent=[jmin, jmax, jmin, jmax], aspect=0.055)
+            axes[1].set_xlabel(r'$\log X_\mathrm{jet}$', labelpad=2, fontsize=13)
+            axes[1].set_yticks([])
+
+            axes[2].imshow(cbar_density, extent=[vmin, vmax, vmin, vmax], aspect=0.055)
+            axes[2].set_xlabel(r'log $n$ [cm$^{-3}$]', labelpad=2, fontsize=13)
+            axes[2].set_yticks([])
+        elif showbar == 'right':
+            f, axes = plt.subplots(1, 3, figsize=(7.5, 5), width_ratios=[0.4, 0.05, 0.05])
+            f.subplots_adjust(wspace=0.5)
+            axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
+            axes[0].set_title(self._time_title(t0), fontsize=18)
+            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            axes[0].set_xticks([]); axes[0].set_yticks([])
+
+            axes[1].imshow(np.transpose(cbar_jet, axes=(1, 0, 2)), extent=[jmin, jmax, jmax, jmin], aspect=18)
+            axes[1].set_ylabel(r'$\log X_\mathrm{jet}$', labelpad=2)
+            axes[1].set_xticks([])
+            axes[1].yaxis.tick_right()
+            axes[1].yaxis.set_label_position('right')
+
+            axes[2].imshow(np.transpose(cbar_density, axes=(1, 0, 2)), extent=[vmin, vmax, vmax, vmin], aspect=18)
+            axes[2].set_ylabel(r'log $n$ [cm$^{-3}$]', labelpad=2)
+            axes[2].set_xticks([])
+            axes[2].yaxis.tick_right()
+            axes[2].yaxis.set_label_position('right')
+        elif showbar == 'none':
+            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
+            ax.set_title(self._time_title(t0), fontsize=18)
+            add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+            ax.set_xticks([]); ax.set_yticks([])
+        elif showbar == 'blank':
+            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
+            ax.set_xticks([]); ax.set_yticks([])
+
+        if savefig_file is not None:
+            plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
+        if show:
+            plt.show()
+        else:
+            plt.close()
+        return f
+
     def slice_pressure(self, lbox, z_offset=0, imsize=2000, orientation='xy',
                        showbar='bottom', show=True, savefig_file=None, t0=0,
                        pmin=-15, pmax=-9, vmin=-5, vmax=0, center=None,
@@ -258,15 +393,14 @@ class slice_snapshot:
                                    center=center, z_offset=z_offset)
 
         cn0 = np.ones((imsize, imsize)) * 1e-6
-        p_low, p_up = 10 ** pmin, 10 ** pmax
 
-        img2 = shockmap(color.NL(p_grid, range=(p_low, p_up)),
+        img2 = shockmap(color.NL(p_grid, range=(pmin, pmax)),
                         color.NL(cn0, range=(-7, -6)))
 
         pressure_array = 10 ** np.linspace(pmin, pmax, 100)
         density_array = 10 ** np.linspace(vmin, vmax, 100)
         Density_cmap, P_cmap = np.meshgrid(density_array, pressure_array, indexing='ij')
-        cbar_p = shockmap(color.NL(P_cmap, range=(p_low, p_up)),
+        cbar_p = shockmap(color.NL(P_cmap, range=(pmin, pmax)),
                           color.NL(np.ones_like(Density_cmap) * 1e-6, range=(-7, -6)))
 
         if showbar == 'bottom':

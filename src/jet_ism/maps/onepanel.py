@@ -410,18 +410,17 @@ class snapshot:
         cn0 = np.ones((imsize, imsize)) * 1e-6  # dens placeholder
         cn1 = np.ones((imsize, imsize)) * 1e4   # temp placeholder
         t_low, t_up = 2.0, 7.0
-        p_low, p_up = 10 ** pmin, 10 ** pmax  # dyn/cm^2
 
         # mass-weighted pressure
         channels = get_channel_pressure(self.fn, center=center, lbox=lbox, slab_width=slab_width,
                                         imsize=imsize, orientation=orientation)
-        img2 = shockmap(color.NL(channels[1], range=(p_low, p_up)), color.NL(cn0, range=(-7, -6)))
+        img2 = shockmap(color.NL(channels[1], range=(pmin, pmax)), color.NL(cn0, range=(-7, -6)))
 
         # cmap for colorbar
         pressure_array = 10 ** np.linspace(pmin, pmax, 100)
         density_array = 10 ** np.linspace(vmin, vmax, 100)
         Density_cmap, P_cmap = np.meshgrid(density_array, pressure_array, indexing='ij')
-        cbar_p = shockmap(color.NL(P_cmap, range=(p_low, p_up)),
+        cbar_p = shockmap(color.NL(P_cmap, range=(pmin, pmax)),
                           color.NL(np.ones_like(Density_cmap) * 1e-6, range=(-7, -6)))
 
         if showbar == 'bottom':
