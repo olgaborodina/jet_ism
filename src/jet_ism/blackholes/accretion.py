@@ -6,40 +6,66 @@ import h5py    # hdf5 format
 from pathlib import Path
 import random
 
-from .. import (unit_velocity, PROTONMASS, BOLTZMANN, mu, GAMMA, LIGHTSPEED, GRAVITY, sigma_T, get_time_from_snap, unit_time_in_megayr, unit_mass, unit_length, unit_time, unit_density, get_output_directory)
+from .. import (PROTONMASS, BOLTZMANN, mu, GAMMA, LIGHTSPEED, GRAVITY, sigma_T,
+                 get_time_from_snap, get_output_directory,
+                 units_from_header, units_from_output_dir,
+                 unit_velocity, unit_mass, unit_length, unit_time, unit_density, unit_time_in_megayr)
 
 from ..gas import general
 
 
-def tng2cgs_energy(energy):
+def _resolve_units(units):
+    """Return ``units`` if given; otherwise fall back to module-level (2 kpc) defaults wrapped as SnapshotUnits."""
+    if units is not None:
+        return units
+    from .. import SnapshotUnits, h, mu as _mu
+    return SnapshotUnits(
+        velocity=unit_velocity, length=unit_length, mass=unit_mass,
+        density=unit_density, energy=unit_mass * unit_velocity ** 2,
+        time=unit_time, time_in_myr=unit_time_in_megayr,
+        rho_to_numdensity=unit_density / (_mu * PROTONMASS), h=h,
+    )
+
+
+def tng2cgs_energy(energy, units=None):
     """
-    Convert simulation units of energy to cgs
+    Convert simulation units of energy to cgs.
+
     Input: energy in simulation units (number or array)
+           units (SnapshotUnits from units_from_header, optional). If None,
+                 the module-level 2 kpc defaults are used.
     Output: energy in cgs (same format as input)
     """
-    return energy * unit_mass * unit_length ** 2 / unit_time **2
+    u = _resolve_units(units)
+    return energy * u.mass * u.length ** 2 / u.time ** 2
 
-def cgs2solarperyear_accretion(accretion_rate):
+def cgs2solarperyear_accretion(accretion_rate, units=None):
     """
-    Convert accretion rate in cgs units to solar mass per year
+    Convert accretion rate in cgs (g/s) to sim-mass-units per year.
+
+    For 2 kpc runs (unit_mass = Msun) this returns Msun/yr. For TNG-style
+    cutouts (unit_mass = 1e10 Msun/h) the result is in (1e10 Msun/h)/yr;
+    multiply by 1e10 / units.h to recover Msun/yr.
+
     Input: accretion rate in cgs (number or array)
-    Output: accretion rate in M_solar / year (same format as input)
+           units (SnapshotUnits, optional)
+    Output: accretion rate in sim-mass-units / year (same format as input)
     """
-    return accretion_rate / unit_mass * 3600 * 24 * 365
+    u = _resolve_units(units)
+    return accretion_rate / u.mass * 3600 * 24 * 365
 
 def cumenergy(output_directory, i_file=13):
     """
-    Read cumulative energies from the files in directory
+    Read cumulative energies from the files in directory. Per-snapshot units
+    are read from each Header so the result is correct for both idealized
+    boxes and TNG-style cutouts.
+
     Input: output_directory (directory where snap_datas are stored),
            i_file(initial file to start from, default is 13)
     Output: cumulative energy (array with 2 columns, time in Myr and energy in cgs units)
-    """    
-    figures_directory = output_directory + "/figures/"
-    
-    threshold_tracer = 1e-3
+    """
     cumenergy_array = []
-    time = 0
-    
+
     while True:
         filename = "snap_%03d.hdf5" % (i_file)
         try:
@@ -51,64 +77,76 @@ def cumenergy(output_directory, i_file=13):
                 snap_data = h5py.File(output_directory + filename, "r+")
             except:
                 break
-        time = get_time_from_snap(snap_data) * unit_time_in_megayr
-        cumenergy_array.append([time, tng2cgs_energy(snap_data['PartType5/BH_CumEgyInjection_RM'][:][0])])
+        u = units_from_header(snap_data)
+        time = get_time_from_snap(snap_data) * u.time_in_myr
+        cumenergy_array.append([time, tng2cgs_energy(snap_data['PartType5/BH_CumEgyInjection_RM'][:][0], units=u)])
         i_file += 1
     return np.array(cumenergy_array).T
 
-def bondi_accretion(M_BH, density, soundspeed, alpha):
+def bondi_accretion(M_BH, density, soundspeed, alpha, units=None):
     """
-    Calculate accretion rate in g/s from the Bondi formula
-    Input: M_BH (black hole mass in solar masses)
-           density (density of surrounding gas at Bondi radius in simulation units)
+    Calculate accretion rate in g/s from the Bondi formula.
+
+    Input: M_BH (black hole mass in sim mass units)
+           density (gas density at Bondi radius in sim units)
            soundspeed (sound speed in cgs units)
            alpha (accretion fraction, unitless)
+           units (SnapshotUnits, optional)
     Output: Bondi accretion rate in cgs
     """
-    return  4 * alpha * np.pi * GRAVITY ** 2 * M_BH ** 2 * density / soundspeed ** 3 * unit_density * unit_mass ** 2
+    u = _resolve_units(units)
+    return 4 * alpha * np.pi * GRAVITY ** 2 * M_BH ** 2 * density / soundspeed ** 3 * u.density * u.mass ** 2
 
 
-def eddington_accretion(M_BH, eps_r=0.2):
+def eddington_accretion(M_BH, eps_r=0.2, units=None):
     """
-    Calculate Eddington accretion rate in g/s
-    Input: M_BH (black hole mass in solar masses)
+    Calculate Eddington accretion rate in g/s.
+
+    Input: M_BH (black hole mass in sim mass units)
            eps_r (accretion fraction, unitless, default is 0.2)
+           units (SnapshotUnits, optional)
     Output: Eddington accretion rate in g/s
-    """    
-    return  4 * np.pi * GRAVITY *  M_BH * PROTONMASS / eps_r / sigma_T / LIGHTSPEED  * unit_mass
-
-
-def jetpower_from_cumenergy(time, cumenergy_from_snapshot):
     """
-    Calculate jet power in erg/s from the cumulative energy injected
-    Input: time (time corrsponding to the cumulative energy measurement, in Myr)
-           cumenergy (cumulative energy in erg)
-    Output: time, corresponding to the jet power measurements
-            jet power in erg/s
-    """    
-    return time[:-1], np.diff(cumenergy_from_snapshot) / np.diff(time) / unit_time * unit_time_in_megayr
+    u = _resolve_units(units)
+    return 4 * np.pi * GRAVITY * M_BH * PROTONMASS / eps_r / sigma_T / LIGHTSPEED * u.mass
+
+
+def jetpower_from_cumenergy(time, cumenergy_from_snapshot, units=None):
+    """
+    Calculate jet power in erg/s from the cumulative energy injected.
+
+    Input: time (time corresponding to the cumulative energy measurement, in Myr)
+           cumenergy_from_snapshot (cumulative energy in erg)
+           units (SnapshotUnits, optional)
+    Output: time, jet power in erg/s
+    """
+    u = _resolve_units(units)
+    return time[:-1], np.diff(cumenergy_from_snapshot) / np.diff(time) / u.time * u.time_in_myr
 
 def jetpower_from_snapshot(output_directory, i_file=13):
     """
-    Read cumulative energies from the files in directory
-    Input: output_directory (directory where snap_datas are stored),
-           i_file(initial file to start from, default is 13)
-    Output: time, corresponding to the jet power measurements
-            jet power in erg/s
-    """    
-    time, cumenergy_from_snapshot = cumenergy(output_directory, i_file)
-    return time[:-1], np.diff(cumenergy_from_snapshot) / np.diff(time) / unit_time * unit_time_in_megayr
+    Read cumulative energies from the files in directory and differentiate
+    to obtain jet power. Units are read from any snap_*.hdf5 Header in the
+    directory.
 
-def jetpower_from_bondi_formula(M_BH, density, soundspeed, alpha):
+    Input: output_directory (directory where snap_datas are stored),
+           i_file (initial file to start from, default is 13)
+    Output: time, jet power in erg/s
     """
-    Calculate jet power in erg/s from the Bondi formula, assuming a factor 0.1 of the accretion rate is converted to jet power
-    Input: M_BH (black hole mass in solar masses)
-           density (density of surrounding gas at Bondi radius in simulation units)
-           soundspeed (sound speed in cgs units)
-           alpha (accretion fraction, unitless)
+    u = units_from_output_dir(output_directory)
+    time, cumenergy_from_snapshot = cumenergy(output_directory, i_file)
+    return time[:-1], np.diff(cumenergy_from_snapshot) / np.diff(time) / u.time * u.time_in_myr
+
+def jetpower_from_bondi_formula(M_BH, density, soundspeed, alpha, units=None):
+    """
+    Calculate jet power in erg/s from the Bondi formula, assuming 0.1 of the
+    accretion rate is converted to jet power.
+
+    Input: M_BH, density, soundspeed, alpha (see bondi_accretion)
+           units (SnapshotUnits, optional)
     Output: jet power in erg/s
-    """ 
-    return 0.1 * bondi_accretion(M_BH, density, soundspeed, alpha) * LIGHTSPEED ** 2
+    """
+    return 0.1 * bondi_accretion(M_BH, density, soundspeed, alpha, units=units) * LIGHTSPEED ** 2
 
 def jetpower_from_accretion(M_dot, factor=0.1):
     """
@@ -188,7 +226,7 @@ def calculate_state_around_black_hole(snap_data, black_hole_position=None, h=Non
     BH_densities = masses * wk
     volume_weight = volumes * wk
 
-    return sum(BH_densities) / sum(volume_weight), np.sqrt(gamma * (gamma - 1) * sum(smoothU) / sum(BH_densities)) * unit_velocity
+    return sum(BH_densities) / sum(volume_weight), np.sqrt(gamma * (gamma - 1) * sum(smoothU) / sum(BH_densities)) * units_from_header(snap_data).velocity
 
 def accretion_factor(time, final_eps):
     """

@@ -3,17 +3,21 @@ import pandas as pd
 import scipy as scp
 
 from .accretion import *
-from .. import (unit_time_in_megayr)
+from .. import units_from_output_dir
 
 def blackholes(output_directory):
     """
-    Read the black hole information from the blackholes.txt file in the output directory
+    Read the black hole information from the blackholes.txt file in the output directory.
+    Units are read from any snap_*.hdf5 Header in the directory so the time
+    conversion is correct for both idealized boxes and TNG-style cutouts.
+
     Input: output_directory (directory where snapshots are stored)
-    Output: black_hole_info (pandas dataframe with the black hole information, time in Myr, and jetpower column in erg/s )
+    Output: black_hole_info (pandas dataframe with the black hole information, time in Myr, and jetpower column in erg/s)
     """
+    u = units_from_output_dir(output_directory)
     black_hole_info = pd.read_csv(output_directory+'blackholes.txt', delimiter=r'\s+', names=['time', 'num', 'mass', 'mdot', 'mdot_msun_y', 'mass_tot_real', 'mdot_edd'])
-    black_hole_info['time'] *= unit_time_in_megayr
-    black_hole_info['jetpower'] = jetpower_from_accretion(black_hole_info['mdot_msun_y'] / cgs2solarperyear_accretion(1))    
+    black_hole_info['time'] *= u.time_in_myr
+    black_hole_info['jetpower'] = jetpower_from_accretion(black_hole_info['mdot_msun_y'] / cgs2solarperyear_accretion(1, units=u))
     return black_hole_info
 
 def blackhole_details(output_directory, number):

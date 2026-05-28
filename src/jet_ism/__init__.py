@@ -17,7 +17,7 @@ __all__ = [
     'unit_density', 'unit_time', 'unit_time_in_megayr', 'mu',
     'PROTONMASS', 'BOLTZMANN', 'GRAVITY', 'LIGHTSPEED', 'sigma_T', 'sigma_B', 'rho_to_numdensity', 'GAMMA',
     'TEMP_HOT_MIN', 'TEMP_WARM_MIN',
-    'SnapshotUnits', 'units_from_header', 'is_cutout',
+    'SnapshotUnits', 'units_from_header', 'units_from_output_dir', 'is_cutout',
     'make_gif',
 ]
 
@@ -62,6 +62,20 @@ SnapshotUnits = namedtuple('SnapshotUnits',
 def is_cutout(snap_data):
     """True if snap_data is a TNG-style cutout (carries SubfindID_This_Snapshot in Header)."""
     return 'SubfindID_This_Snapshot' in snap_data['Header'].attrs
+
+
+def units_from_output_dir(output_directory):
+    """
+    Return SnapshotUnits read from any snap_*.hdf5 Header in ``output_directory``.
+    Only Header.attrs is read (cheap — no particle arrays). Useful when you need
+    unit conversions for files that aren't snapshots themselves (sfr.txt,
+    blackholes.txt, ...). Returns None if no snapshot is present.
+    """
+    snaps = sorted(glob.glob(str(Path(output_directory) / 'snap_*.hdf5')))
+    if not snaps:
+        return None
+    with h5py.File(snaps[0], 'r') as f:
+        return units_from_header(f)
 
 
 def units_from_header(snap_data):
