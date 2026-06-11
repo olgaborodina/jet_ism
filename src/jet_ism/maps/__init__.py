@@ -1,1 +1,1 @@
-__all__ = ['onepanel', 'manypanels']
+__all__ = ['onepanel', 'manypanels', 'slice']
