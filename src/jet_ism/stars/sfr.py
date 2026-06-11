@@ -8,26 +8,48 @@ from .. import (PROTONMASS, BOLTZMANN, mu, GAMMA,
                  units_from_header, units_from_output_dir)
 
 
+def _bh_center(snap_data):
+    """Position of the most-massive PartType5 in this snapshot, sim units."""
+    p5 = snap_data['PartType5']
+    bh_pos = p5['Coordinates'][:]
+    bh_m = p5['Masses'][:]
+    return bh_pos[int(np.argmax(bh_m))].astype(float)
+
+
 def get_sfr(output_directory, center=None, box_size=None, i_file=0):
     """
     Calculate evolution of star formation rate from the snapshot files.
 
     Optionally restrict the sum to gas cells inside a cube of side
-    ``box_size`` (sim units) centered on ``center`` (length-3, sim units).
-    If either is None, all gas cells are summed.
+    ``box_size`` (sim units) centered on ``center``. The center can be:
+
+      - None (default): no mask, all gas cells summed.
+      - array-like of 3 floats (sim units): fixed center, same for every snapshot.
+      - 'bh': per-snapshot center = position of the most-massive PartType5
+        (BH location can change in time).
+      - callable f(snap_data) -> (3,) array: per-snapshot center; called fresh
+        for each snapshot with the open h5py file as argument.
 
     Input: directory (string) that stores the output files,
-           center (array-like of 3 floats, sim units), optional
+           center (None, array-like, 'bh', or callable), optional
            box_size (float, sim units), optional
            i_file (int) takes the first snapshot to process
     Output: numpy array with columns: time in Myr, total star formation rate in gas cells in simulation units
     """
     use_mask = (center is not None) and (box_size is not None)
     if use_mask:
-        center = np.asarray(center, dtype=float)
+        if isinstance(center, str):
+            if center != 'bh':
+                raise ValueError(f"unknown center string {center!r}; expected 'bh'")
+            center_fn = _bh_center
+        elif callable(center):
+            center_fn = center
+        else:
+            fixed = np.asarray(center, dtype=float)
+            center_fn = lambda _snap: fixed
         half = box_size / 2.0
 
-    i_file = i_file - 1 
+    i_file = i_file - 1
     stars = []
     while True:
         i_file += 1
@@ -45,7 +67,8 @@ def get_sfr(output_directory, center=None, box_size=None, i_file=0):
         time = get_time_from_snap(snap_data) * units_from_header(snap_data).time_in_myr
         sfr = snap_data['PartType0/StarFormationRate'][:]
         if use_mask:
-            pos = snap_data['PartType0/Coordinates'][:] - center
+            c = np.asarray(center_fn(snap_data), dtype=float)
+            pos = snap_data['PartType0/Coordinates'][:] - c
             mask_gas = np.all(np.abs(pos) < half, axis=1)
             sfr = sfr[mask_gas]
         stars.append([time, sum(sfr)])
