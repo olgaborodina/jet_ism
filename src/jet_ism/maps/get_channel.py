@@ -306,28 +306,14 @@ def get_channel_sigma_velocity(file, center, lbox, slab_width=None,
     return channels
 
 
-def get_channel_sigma_velocity_coarse(file, center, lbox, slab_width=None,
-                                      coarse_size=None, orientation='xy',
-                                      weight='density_square'):
+def _coarse_v_los_moments(file, center, lbox, slab_width=None,
+                          coarse_size=None, orientation='xy',
+                          weight='density_square', temp_max=None):
     """
-    Coarse-grained line-of-sight velocity dispersion (km/s).
-
-    Particles in the slab are binned into n_bins x n_bins cells in the projected
-    plane, where n_bins = max(1, round(lbox / coarse_size)). Per bin, a weighted
-    standard deviation of the line-of-sight velocity is computed:
-        <v>   = Sum(w v) / Sum(w)
-        sigma = sqrt(Sum(w v^2)/Sum(w) - <v>^2)
-    Unlike get_channel_sigma_velocity (SPH-painted second moment), this measures
-    actual particle-to-particle dispersion within each cell, which is what you
-    want when a single kernel covers a single pixel and the painted dispersion
-    collapses to the v_los field.
-
-    Input: file (filename), center (3-vec), lbox (box length, same units as
-           Coordinates), slab_width (LOS depth, default lbox), coarse_size
-           (cell edge in box units, REQUIRED), orientation ('xy'|'xz'|'yz'),
-           weight ('mass' or 'density_square').
-    Output: channels (2, n_bins, n_bins): channels[0] = sum of weights per bin,
-            channels[1] = sigma_v in km/s.
+    Internal helper: per-bin weighted (sum_w, mean_v_los, sigma_v_los) for a
+    coarse-grid binning of slab gas. Output arrays are already transposed to
+    the imshow convention (row=y, col=x with origin='lower'); empty bins
+    (sum_w==0) have mean_v=sigma=0.
     """
     if slab_width is None:
         slab_width = lbox
@@ -358,6 +344,13 @@ def get_channel_sigma_velocity_coarse(file, center, lbox, slab_width=None,
 
     v_los = v_los * units_from_header(snap).velocity / 1e5
 
+    if temp_max is not None:
+        tmask = get_temp(snap)[mask] < temp_max
+        gasm = gasm[tmask]
+        gasdens = gasdens[tmask]
+        v_los = v_los[tmask]
+        gaspos = gaspos[tmask]
+
     if weight == 'mass':
         w = gasm
     elif weight == 'density_square':
@@ -382,11 +375,64 @@ def get_channel_sigma_velocity_coarse(file, center, lbox, slab_width=None,
     sigma2[sigma2 < 0] = 0
     sigma = np.sqrt(sigma2)
 
-    # np.histogram2d returns (x_bins, y_bins) -> transpose to match imshow's
-    # convention used elsewhere in this module (row=y, col=x with origin='lower').
+    return n_bins, sum_w.T, mean_v.T, sigma.T
+
+
+def get_channel_sigma_velocity_coarse(file, center, lbox, slab_width=None,
+                                      coarse_size=None, orientation='xy',
+                                      weight='density_square', temp_max=None):
+    """
+    Coarse-grained line-of-sight velocity dispersion (km/s).
+
+    Particles in the slab are binned into n_bins x n_bins cells in the projected
+    plane, where n_bins = max(1, round(lbox / coarse_size)). Per bin, a weighted
+    standard deviation of the line-of-sight velocity is computed:
+        <v>   = Sum(w v) / Sum(w)
+        sigma = sqrt(Sum(w v^2)/Sum(w) - <v>^2)
+    Unlike get_channel_sigma_velocity (SPH-painted second moment), this measures
+    actual particle-to-particle dispersion within each cell, which is what you
+    want when a single kernel covers a single pixel and the painted dispersion
+    collapses to the v_los field.
+
+    Input: file (filename), center (3-vec), lbox (box length, same units as
+           Coordinates), slab_width (LOS depth, default lbox), coarse_size
+           (cell edge in box units, REQUIRED), orientation ('xy'|'xz'|'yz'),
+           weight ('mass' or 'density_square'),
+           temp_max (optional, K): if set, restrict to cells with T < temp_max
+           (e.g. TEMP_HOT_MIN = 10**4.4 K for warm+cold gas only).
+    Output: channels (2, n_bins, n_bins): channels[0] = sum of weights per bin,
+            channels[1] = sigma_v in km/s.
+    """
+    n_bins, sum_w, _, sigma = _coarse_v_los_moments(
+        file, center, lbox, slab_width=slab_width, coarse_size=coarse_size,
+        orientation=orientation, weight=weight, temp_max=temp_max)
     channels = np.zeros((2, n_bins, n_bins), dtype=sum_w.dtype)
-    channels[0] = sum_w.T
-    channels[1] = sigma.T
+    channels[0] = sum_w
+    channels[1] = sigma
+    return channels
+
+
+def get_channel_v_los_coarse(file, center, lbox, slab_width=None,
+                             coarse_size=None, orientation='xy',
+                             weight='density_square', temp_max=None):
+    """
+    Coarse-grained weighted line-of-sight mean velocity (km/s).
+
+    Same binning, weighting, and optional temperature mask as
+    get_channel_sigma_velocity_coarse, but returns the first moment
+    <v_los> = Sum(w v) / Sum(w) (signed) instead of the dispersion.
+    Sign convention follows v_los = +z (for orientation='xy'), +y ('xz'),
+    or +x ('yz') in simulation velocity units, in km/s.
+
+    Output: channels (2, n_bins, n_bins): channels[0] = sum of weights per bin,
+            channels[1] = mean_v_los in km/s (0 in empty bins).
+    """
+    n_bins, sum_w, mean_v, _ = _coarse_v_los_moments(
+        file, center, lbox, slab_width=slab_width, coarse_size=coarse_size,
+        orientation=orientation, weight=weight, temp_max=temp_max)
+    channels = np.zeros((2, n_bins, n_bins), dtype=sum_w.dtype)
+    channels[0] = sum_w
+    channels[1] = mean_v
     return channels
 
 

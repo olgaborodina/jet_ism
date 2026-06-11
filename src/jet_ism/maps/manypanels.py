@@ -1,8 +1,9 @@
-from .. import (unit_velocity, unit_length, unit_mass, unit_time_in_megayr, PROTONMASS, BOLTZMANN, mu, GAMMA, get_time_from_snap, get_time_title, rho_to_numdensity, _make_gif, megayear, get_center_vec, get_disk_frame)
+from .. import (unit_velocity, unit_length, unit_mass, unit_time_in_megayr, PROTONMASS, BOLTZMANN, mu, GAMMA, get_time_from_snap, get_time_title, rho_to_numdensity, _make_gif, megayear, get_center_vec, TEMP_HOT_MIN, get_disk_frame)
 from .base import *
 from .base import _nice_scalebar_size, _check_showbar, SHOWBAR_OPTIONS
 from ..gas.general import *
 from .get_channel import *
+from .onepanel import _draw_jet_contour
 
 import matplotlib.font_manager as fm
 
@@ -344,6 +345,207 @@ class snapshot2:
         if savefig_file is not None:
             plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
         if show:
+            plt.show()
+        else:
+            plt.close()
+        return f
+
+
+    def overlap2_sigma_v_los_coarse(self, lbox, coarse_size, slab_width=None,
+                                     orientation='xy', show=True, showbar='bottom',
+                                     range_sigma=(0, 300), range_vlos=(-300, 300),
+                                     vmin=None, vmax=None,
+                                     weight='density_square', center=None,
+                                     background=True, warm_only=False,
+                                     snapshot_jet=None, contour_weight='tracer',
+                                     contour_levels=[1e-4], contour_color='lightpink',
+                                     t0=0, scalebar_size=None, scalebar_label=None,
+                                     savefig_file=None):
+        """
+        Two-panel coarse-grained kinematic map: sigma_v (left) and weighted
+        <v_los> (right). Both panels share the same coarse-grid binning
+        (n_bins = max(1, round(lbox/coarse_size))), the same per-bin weighting,
+        and the same optional warm-only temperature mask. If snapshot_jet is
+        given, the jet-tracer contour is drawn unmodified on both panels (no
+        temperature filter applied to the contour).
+
+        Parameters
+        ----------
+        lbox, coarse_size, slab_width, orientation, weight, center, background,
+        warm_only: same meaning as snapshot.overlap_sigma_velocity_coarse in
+            onepanel (the sigma_v panel is identical to that function).
+        range_sigma: linear color range for sigma_v in km/s, default (0, 300).
+        range_vlos: linear color range for <v_los> in km/s, default (-300, 300)
+            — symmetric so v=0 sits at the coolwarm midpoint (white).
+        vmin, vmax: log color range for the background density.
+        snapshot_jet, contour_weight, contour_levels, contour_color: same
+            meaning as in overlap_sigma_velocity_coarse; contour is drawn on
+            both panels.
+        showbar: 'bottom' | 'right' | 'none' | 'blank'.
+        """
+        _check_showbar(showbar)
+        if coarse_size is None or coarse_size <= 0:
+            raise ValueError("coarse_size (>0, in box units) is required")
+        if center is None:
+            center = self.center
+        if scalebar_size is None:
+            scalebar_size = _nice_scalebar_size(lbox)
+        if scalebar_label is None:
+            scalebar_label = f'{scalebar_size:g}'
+
+        n_bins = max(1, int(round(lbox / coarse_size)))
+        cn0 = np.ones((n_bins, n_bins)) * 1e-6
+        t_low, t_up = 2.0, 7.0
+        sv_low, sv_up = range_sigma
+        v_low,  v_up  = range_vlos
+        v_abs_max = max(abs(v_low), abs(v_up))
+        temp_max = TEMP_HOT_MIN if warm_only else None
+
+        # coarse-grained sigma_v and <v_los> with the same masking
+        fg_sigma = get_channel_sigma_velocity_coarse(
+            self.fn, center=center, lbox=lbox, slab_width=slab_width,
+            coarse_size=coarse_size, orientation=orientation,
+            weight=weight, temp_max=temp_max)
+        fg_vlos = get_channel_v_los_coarse(
+            self.fn, center=center, lbox=lbox, slab_width=slab_width,
+            coarse_size=coarse_size, orientation=orientation,
+            weight=weight, temp_max=temp_max)
+
+        img_sigma_fg = velmap(color.N(fg_sigma[1], range=(sv_low, sv_up)),
+                              color.NL(cn0, range=(-7, -6)))
+        img_vlos_fg  = velmap(color.N(fg_vlos[1],  range=(v_low,  v_up)),
+                              color.NL(cn0, range=(-7, -6)))
+
+        if background:
+            bg = get_channel_gas_rhotemp(self.fn, center=center, lbox=lbox,
+                                         slab_width=slab_width, imsize=n_bins,
+                                         orientation=orientation)
+            x = bg[0][bg[0] > 0]
+            vmin0, vmax0 = (np.log10(np.percentile(x, 1)),
+                            np.log10(np.percentile(x, 99))) if x.size else (-5, 0)
+            if vmin is None: vmin = vmin0
+            if vmax is None: vmax = vmax0
+            img1 = color.CoolWarm(color.NL(bg[1], range=(t_low, t_up)),
+                                  color.NL(bg[0], range=(vmin, vmax)))
+            sc_sigma = color.N(fg_sigma[1], range=(sv_low, sv_up))
+            # alpha for v_los uses |v_los| so empty/zero-velocity bins fade to bg
+            sc_vlos = color.N(np.abs(fg_vlos[1]), range=(0, v_abs_max))
+            img_sigma_panel = overlay(img1, img_sigma_fg, 2 * np.nan_to_num(sc_sigma))
+            img_vlos_panel  = overlay(img1, img_vlos_fg,  2 * np.nan_to_num(sc_vlos))
+        else:
+            if vmin is None: vmin = -5
+            if vmax is None: vmax = 0
+            img_sigma_panel = img_sigma_fg
+            img_vlos_panel  = img_vlos_fg
+
+        density_array = 10 ** np.linspace(vmin, vmax, 100)
+        sv_array = np.linspace(sv_low, sv_up, 100)
+        vl_array = np.linspace(v_low,  v_up,  100)
+        Density_cmap, SV_cmap = np.meshgrid(density_array, sv_array, indexing='ij')
+        _,           VL_cmap = np.meshgrid(density_array, vl_array, indexing='ij')
+        cbar_sv = velmap(color.N(SV_cmap, range=(sv_low, sv_up)),
+                         color.NL(np.ones_like(Density_cmap) * 1e-6, range=(-7, -6)))
+        cbar_vl = velmap(color.N(VL_cmap, range=(v_low, v_up)),
+                         color.NL(np.ones_like(Density_cmap) * 1e-6, range=(-7, -6)))
+
+        time_info = self._time_title(t0) + f'   ($n_\\mathrm{{bins}}={n_bins}$)'
+        if warm_only:
+            time_info += r'   $T<10^{4.4}$ K'
+        label_sigma = r'$\sigma_v$'
+        label_vlos  = r'$v_\mathrm{los}$'
+
+        if showbar == 'bottom':
+            f, axes = plt.subplots(2, 2, height_ratios=[0.93, 0.2],
+                                   figsize=(10, 5 / 0.7))
+            f.subplots_adjust(hspace=0.3, wspace=0.1)
+            axes[0][0].imshow(img_sigma_panel, extent=[0, lbox, 0, lbox],
+                              origin='lower', interpolation='nearest')
+            axes[0][1].imshow(img_vlos_panel,  extent=[0, lbox, 0, lbox],
+                              origin='lower', interpolation='nearest')
+            axes[0][1].set_title(time_info, fontsize=15)
+            axes[0][0].text(0.05, 0.9, label_sigma, color='white', fontsize=15,
+                            weight='bold', transform=axes[0][0].transAxes)
+            axes[0][1].text(0.05, 0.9, label_vlos,  color='white', fontsize=15,
+                            weight='bold', transform=axes[0][1].transAxes)
+            for ax in (axes[0][0], axes[0][1]):
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+                ax.set_xticks([]); ax.set_yticks([])
+
+            axes[1][0].imshow(cbar_sv, extent=[sv_low, sv_up, sv_low, sv_up], aspect=0.055)
+            axes[1][0].set_xlabel(r'$\sigma_v$ [km s$^{-1}$]', labelpad=2)
+            axes[1][0].set_yticks([])
+            axes[1][1].imshow(cbar_vl, extent=[v_low, v_up, v_low, v_up], aspect=0.055)
+            axes[1][1].set_xlabel(r'$\langle v_\mathrm{los}\rangle$ [km s$^{-1}$]', labelpad=2)
+            axes[1][1].set_yticks([])
+            map_axes = [axes[0][0], axes[0][1]]
+
+        elif showbar == 'right':
+            f, axes = plt.subplots(1, 4, figsize=(13, 5),
+                                   width_ratios=[0.4, 0.4, 0.08, 0.08])
+            f.subplots_adjust(wspace=0.08)
+            axes[0].imshow(img_sigma_panel, extent=[0, lbox, 0, lbox],
+                           origin='lower', interpolation='nearest')
+            axes[1].imshow(img_vlos_panel,  extent=[0, lbox, 0, lbox],
+                           origin='lower', interpolation='nearest')
+            axes[1].set_title(time_info, fontsize=15)
+            axes[0].text(0.05, 0.9, label_sigma, color='white', fontsize=15,
+                         weight='bold', transform=axes[0].transAxes)
+            axes[1].text(0.05, 0.9, label_vlos,  color='white', fontsize=15,
+                         weight='bold', transform=axes[1].transAxes)
+            for ax in (axes[0], axes[1]):
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+                ax.set_xticks([]); ax.set_yticks([])
+
+            axes[2].imshow(np.transpose(cbar_sv, axes=(1, 0, 2)),
+                           extent=[sv_low, sv_up, sv_up, sv_low], aspect='auto')
+            axes[2].set_ylabel(r'$\sigma_v$ [km s$^{-1}$]', labelpad=4)
+            axes[2].set_xticks([])
+            axes[2].yaxis.tick_right(); axes[2].yaxis.set_label_position('right')
+            axes[3].imshow(np.transpose(cbar_vl, axes=(1, 0, 2)),
+                           extent=[v_low, v_up, v_up, v_low], aspect='auto')
+            axes[3].set_ylabel(r'$\langle v_\mathrm{los}\rangle$ [km s$^{-1}$]', labelpad=4)
+            axes[3].set_xticks([])
+            axes[3].yaxis.tick_right(); axes[3].yaxis.set_label_position('right')
+            map_axes = [axes[0], axes[1]]
+
+        elif showbar == 'none':
+            f, axes = plt.subplots(1, 2, figsize=(10, 5))
+            f.subplots_adjust(wspace=0.1)
+            axes[0].imshow(img_sigma_panel, extent=[0, lbox, 0, lbox],
+                           origin='lower', interpolation='nearest')
+            axes[1].imshow(img_vlos_panel,  extent=[0, lbox, 0, lbox],
+                           origin='lower', interpolation='nearest')
+            axes[1].set_title(time_info, fontsize=15)
+            axes[0].text(0.05, 0.9, label_sigma, color='white', fontsize=15,
+                         weight='bold', transform=axes[0].transAxes)
+            axes[1].text(0.05, 0.9, label_vlos,  color='white', fontsize=15,
+                         weight='bold', transform=axes[1].transAxes)
+            for ax in (axes[0], axes[1]):
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+                ax.set_xticks([]); ax.set_yticks([])
+            map_axes = [axes[0], axes[1]]
+
+        elif showbar == 'blank':
+            f, axes = plt.subplots(1, 2, figsize=(10, 5))
+            f.subplots_adjust(wspace=0.1)
+            axes[0].imshow(img_sigma_panel, extent=[0, lbox, 0, lbox],
+                           origin='lower', interpolation='nearest')
+            axes[1].imshow(img_vlos_panel,  extent=[0, lbox, 0, lbox],
+                           origin='lower', interpolation='nearest')
+            for ax in (axes[0], axes[1]):
+                ax.set_xticks([]); ax.set_yticks([])
+            map_axes = [axes[0], axes[1]]
+
+        if snapshot_jet is not None:
+            for ax in map_axes:
+                _draw_jet_contour(ax, snapshot_jet, lbox, slab_width=slab_width,
+                                  orientation=orientation, center=center,
+                                  imsize=n_bins, weight=contour_weight,
+                                  levels=contour_levels, contour_color=contour_color)
+
+        if savefig_file is not None:
+            plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
+        if show == True:
             plt.show()
         else:
             plt.close()

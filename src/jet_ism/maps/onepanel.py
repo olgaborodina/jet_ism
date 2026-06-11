@@ -1,4 +1,4 @@
-from .. import (unit_velocity, unit_length, unit_mass, unit_time_in_megayr, PROTONMASS, BOLTZMANN, mu, GAMMA, get_time_from_snap, get_time_title, rho_to_numdensity, megayear, get_center_vec)
+from .. import (unit_velocity, unit_length, unit_mass, unit_time_in_megayr, PROTONMASS, BOLTZMANN, mu, GAMMA, get_time_from_snap, get_time_title, rho_to_numdensity, megayear, get_center_vec, TEMP_HOT_MIN)
 from .base import *
 from .base import _nice_scalebar_size, _check_showbar, SHOWBAR_OPTIONS
 from ..gas.general import *
@@ -675,7 +675,9 @@ class snapshot:
                                       orientation='xy', show=True, showbar='bottom',
                                       range=(0, 300), vmin=None, vmax=None,
                                       weight='density_square', center=None,
-                                      background=True,
+                                      background=True, warm_only=False,
+                                      snapshot_jet=None, contour_weight='tracer',
+                                      contour_levels=[1e-4], contour_color='lightpink',
                                       t0=0, scalebar_size=None, scalebar_label=None,
                                       savefig_file=None):
         """
@@ -696,6 +698,17 @@ class snapshot:
         vmin, vmax: log color range for the background density; default = 1/99 percentiles
         weight: 'mass' or 'density_square'
         center: center of the box; default = self.center
+        warm_only: if True, restrict the sigma_v calculation to gas cells with
+            T < TEMP_HOT_MIN (=10**4.4 K), i.e. warm+cold gas only; the jet
+            contour overlay is unaffected
+        snapshot_jet: optional snapshot whose jet tracer is drawn as a contour on
+            top of the map; the contour is rendered at the coarse grid resolution
+            (imsize=n_bins) and reuses this method's slab_width/orientation/center
+        contour_weight: 'tracer' (default, column sum gasm*gasjet, can exceed 1)
+            or 'mass' (mass-weighted column average tracer fraction, in [0,1])
+        contour_levels: levels passed to ax.contour, default [1e-4]; units match
+            contour_weight (column units for 'tracer', fraction for 'mass')
+        contour_color: contour color, default 'lightpink'
         t0: time offset for the title in Myr
         """
         _check_showbar(showbar)
@@ -717,7 +730,8 @@ class snapshot:
         # coarse-grained sigma_v
         fg = get_channel_sigma_velocity_coarse(self.fn, center=center, lbox=lbox,
                                                slab_width=slab_width, coarse_size=coarse_size,
-                                               orientation=orientation, weight=weight)
+                                               orientation=orientation, weight=weight,
+                                               temp_max=(TEMP_HOT_MIN if warm_only else None))
         img2 = velmap(color.N(fg[1], range=(sv_low, sv_up)),
                       color.NL(cn0, range=(-7, -6)))
 
@@ -749,6 +763,7 @@ class snapshot:
         if showbar == 'bottom':
             f, axes = plt.subplots(2, 1, height_ratios=[0.93, 0.2], figsize=(5.2, 5 / 0.7))
             f.subplots_adjust(hspace=0.3)
+            map_ax = axes[0]
             axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower', interpolation='nearest')
             axes[0].set_title(self._time_title(t0) + f'  ($n_{{bins}}$={n_bins})', fontsize=14)
             add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
@@ -759,6 +774,7 @@ class snapshot:
             axes[1].set_yticks([])
         elif showbar == 'right':
             f, axes = plt.subplots(1, 2, figsize=(7, 5), width_ratios=[0.4, 0.1])
+            map_ax = axes[0]
             axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower', interpolation='nearest')
             axes[0].set_title(self._time_title(t0) + f'  ($n_{{bins}}$={n_bins})', fontsize=14)
             add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
@@ -772,14 +788,22 @@ class snapshot:
             axes[1].yaxis.set_label_position('right')
         elif showbar == 'none':
             f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            map_ax = ax
             ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower', interpolation='nearest')
             ax.set_title(self._time_title(t0) + f'  ($n_{{bins}}$={n_bins})', fontsize=14)
             add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
             ax.set_xticks([]); ax.set_yticks([])
         elif showbar == 'blank':
             f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            map_ax = ax
             ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower', interpolation='nearest')
             ax.set_xticks([]); ax.set_yticks([])
+
+        if snapshot_jet is not None:
+            _draw_jet_contour(map_ax, snapshot_jet, lbox, slab_width=slab_width,
+                              orientation=orientation, center=center, imsize=n_bins,
+                              weight=contour_weight, levels=contour_levels,
+                              contour_color=contour_color)
 
         if savefig_file is not None:
             plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
@@ -1200,6 +1224,41 @@ class snapshot:
         else:
             plt.close()
         return f
+
+
+def _draw_jet_contour(ax, snapshot_jet, lbox, slab_width=None, orientation='xy',
+                      center=None, imsize=2000, weight='tracer',
+                      levels=[1e-4], contour_color='lightpink', linewidths=1.5):
+    """
+    Overlay a jet-tracer contour on an axis that already shows a map spanning the
+    box extent [0, lbox, 0, lbox] (any overlap_* background).
+
+    No value clipping is applied: the contour is drawn directly on the
+    get_channel_jet_tracer output and is controlled entirely by `levels`. This
+    differs from overlap_jet_contour, which clips channels_jet to range_jet —
+    that clipping creates spurious inner contours when contour levels fall
+    above the clip floor, because the clipped region becomes a 1e-24 "moat" the
+    contour also has to trace around.
+
+    weight selects the get_channel_jet_tracer mode:
+        'tracer' (default, matches overlap_jet_contour): channels[1] is the
+            SPH-painted column sum sum(gasm * gasjet) — column units, can far
+            exceed 1; level value is in those same column units.
+        'mass': channels[1] is the column-mass-weighted average tracer fraction
+            sum(gasm * gasjet) / sum(gasm), bounded in [0, 1]; level value is
+            then a dimensionless mass fraction.
+
+    imsize is the grid resolution for the jet-tracer channel; pass the calling
+    map's own resolution so the contour matches it (e.g. n_bins for the coarse map).
+    """
+    if center is None:
+        center = snapshot_jet.center
+    channels_jet = get_channel_jet_tracer(snapshot_jet.fn, center=center, lbox=lbox,
+                                          slab_width=slab_width, imsize=imsize,
+                                          jetcolumn=-1, orientation=orientation,
+                                          weight=weight)
+    ax.contour(channels_jet[1], extent=[0, lbox, 0, lbox], levels=levels,
+               colors=contour_color, linewidths=linewidths)
 
 
 def overlap_jet_contour(snapshot_turb, snapshot_jet, lbox, slab_width=None, imsize=2000, orientation='xy', showbar='bottom', show_BH=False,
