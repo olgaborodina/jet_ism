@@ -152,7 +152,7 @@ def t_histogram_gif(figures_directory, timestep=4):
     _make_gif(ifilename, ofilename, timestep)
 
 
-def phase_diagram(output_directory, snapshot_number, xmin=-3, xmax=8, ymin=0, ymax=9, vmin=1e-5, vmax=0.3e0, savefig=False):
+def phase_diagram(output_directory, snapshot_number, xmin=-3, xmax=8, ymin=0, ymax=9, vmin=1e-5, vmax=0.3e0, savefig=False, mask=None, title_suffix=''):
     """
     Plot the phase diagram for the given snapshot number and in a given output directory
     Input: output_directory (string, location of the output files)
@@ -164,33 +164,45 @@ def phase_diagram(output_directory, snapshot_number, xmin=-3, xmax=8, ymin=0, ym
            vmin (float, minimum value for the color scale, default is 1e-5)
            vmax (float, maximum value for the color scale, default is 0.3e0)
            savefig (boolean, save the figure, default is False)
+           mask (1D bool array over PartType0 cells, optional). When provided,
+                only cells where mask is True contribute to the 2D histogram.
+                Caller decides what the mask means (e.g. a disk/CGM/IGM split
+                from cutout_utils.galaxy_regions, or any other selection).
+           title_suffix (str, appended to the plot title, e.g. ' — CGM')
     Output: None
     """
     density_bins = np.linspace(xmin, xmax, 500)
     temperature_bins = np.linspace(ymin, ymax, 500)
     filename = "snap_%03d.hdf5" % (snapshot_number)
     snap_data = h5py.File(output_directory + filename, "r")
-    
+
     fig, ax = plt.subplots(figsize=(5, 5))
-    
+
     u = units_from_header(snap_data)
     time = get_time_from_snap(snap_data)
     masses = snap_data['PartType0/Masses'][:]
     densities = snap_data['PartType0/Density'][:] * u.rho_to_numdensity
     temperatures = get_temp(snap_data, GAMMA)
 
-    volumes = masses / densities * u.rho_to_numdensity
-    h = ax.hist2d(np.log10(densities), np.log10(temperatures), weights=masses, 
+    if mask is not None:
+        mask = np.asarray(mask, dtype=bool)
+        if mask.shape != masses.shape:
+            raise ValueError(f"mask shape {mask.shape} != PartType0 cell count {masses.shape}")
+        masses = masses[mask]
+        densities = densities[mask]
+        temperatures = temperatures[mask]
+
+    h = ax.hist2d(np.log10(densities), np.log10(temperatures), weights=masses,
                   bins=[density_bins, temperature_bins], density=True, norm=mpl.colors.LogNorm(vmin, vmax))
-    
+
     ax.set_xlabel(r'log $n_H$')
     ax.set_ylabel('log T')
-    ax.set_title(get_time_title(snap_data))
+    ax.set_title(get_time_title(snap_data) + title_suffix)
     ax.set_xlim(xmin, xmax)
     ax.set_ylim(ymin, ymax)
     ax.grid(ls='--', alpha=0.5, zorder=0)
     plt.colorbar(h[3], ax=ax, label=r'Mass, $M_\odot$')
-    
+
     if savefig == True:
         plt.savefig(output_directory + f'figures/phasediagram_{snapshot_number}.png', dpi=300, bbox_inches='tight')
 
