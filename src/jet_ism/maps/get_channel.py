@@ -24,16 +24,20 @@ from ..gas.general import *
 
 
 def get_channel_gas_rhotemp(file, center, lbox, slab_width=None,
-                    imsize=2000, smlfac=1.0, orientation='xy'):
+                    imsize=2000, smlfac=1.0, orientation='xy',
+                    coords_override=None):
     """
     Get channels of the gas density and mass weighted temperature
     Input: file (filename, including directory)
            center (3-vector, center of the box)
-           lbox (float, box length) 
+           lbox (float, box length)
            slab_width (float, projection depth, default is lbox)
-           imsize (int, image size, default is 2000)  
+           imsize (int, image size, default is 2000)
            smlfac (float, smoothing length factor, default is 1.0)
            orientation (string, projection of 'xy','yz','xz', default is 'xy')
+           coords_override ((N,3) array, optional): pre-rotated PartType0 coords used
+               for the slab/projection cut instead of the raw Coordinates field.
+               Pass disk-aligned coords for face-on/edge-on views.
     Output: channels (2, imsize, imsize), channels[0]: column density, channels[1]: mass weighted temperature
     """
     if slab_width is None:
@@ -41,7 +45,8 @@ def get_channel_gas_rhotemp(file, center, lbox, slab_width=None,
 
 
     part = h5py.File(file,'r')
-    mask, gaspos= cut(part['PartType0'], center, lbox, slab_width, orientation)
+    mask, gaspos= cut(part['PartType0'], center, lbox, slab_width, orientation,
+                       coords_override=coords_override)
     print ("num gas:", len(gaspos))
     
     gasm = part['PartType0/Masses'][:][mask]

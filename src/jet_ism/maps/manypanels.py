@@ -1,4 +1,4 @@
-from .. import (unit_velocity, unit_length, unit_mass, unit_time_in_megayr, PROTONMASS, BOLTZMANN, mu, GAMMA, get_time_from_snap, get_time_title, rho_to_numdensity, _make_gif, megayear, get_center_vec)
+from .. import (unit_velocity, unit_length, unit_mass, unit_time_in_megayr, PROTONMASS, BOLTZMANN, mu, GAMMA, get_time_from_snap, get_time_title, rho_to_numdensity, _make_gif, megayear, get_center_vec, get_disk_frame)
 from .base import *
 from .base import _nice_scalebar_size, _check_showbar, SHOWBAR_OPTIONS
 from ..gas.general import *
@@ -215,7 +215,139 @@ class snapshot2:
         else:
             plt.close()
         return f
- 
+
+
+    def overlap2_disk_temp(self, lbox, slab_width=None, imsize=2000,
+                            showbar='bottom', show=True, savefig_file=None, t0=0,
+                            tmin=2.5, tmax=7.0, vmin=-2, vmax=2, title='',
+                            T_max=1e5, r_max_kpc=15.0,
+                            scalebar_size=None, scalebar_label=None):
+        """
+        Two-panel face-on and edge-on density+temperature maps using disk-aligned
+        coordinates from get_disk_frame (BH-centered; falls back to cold-gas
+        angular momentum within r_max_kpc when PartType0/RotatedCoordinates is
+        absent).
+
+        Parameters
+        ----------
+        lbox, slab_width, imsize : projection geometry (same as overlap_temp)
+        showbar : 'bottom' | 'right' | 'none' | 'blank'
+        tmin, tmax : log temperature range for color
+        vmin, vmax : log density range for color (None -> 1/99 percentile auto)
+        T_max, r_max_kpc : passed to get_disk_frame; cold-gas L axis cutoff
+        title : optional title above the face-on panel
+        """
+        _check_showbar(showbar)
+        if scalebar_size is None:
+            scalebar_size = _nice_scalebar_size(lbox)
+        if scalebar_label is None:
+            scalebar_label = f'{scalebar_size:g}'
+        t_low, t_up = tmin, tmax
+
+        with h5py.File(self.fn, 'r') as part:
+            coords_disk, _, axis_info = get_disk_frame(part, T_max=T_max, r_max_kpc=r_max_kpc)
+
+        center_zero = np.zeros(3)
+        ch_face = get_channel_gas_rhotemp(self.fn, center=center_zero, lbox=lbox,
+                                           slab_width=slab_width, imsize=imsize,
+                                           orientation='xy', coords_override=coords_disk)
+        ch_edge = get_channel_gas_rhotemp(self.fn, center=center_zero, lbox=lbox,
+                                           slab_width=slab_width, imsize=imsize,
+                                           orientation='xz', coords_override=coords_disk)
+
+        if vmin is None or vmax is None:
+            x = ch_face[0][ch_face[0] > 0]
+            vmin0, vmax0 = np.log10(np.percentile(x, 1)), np.log10(np.percentile(x, 99))
+            if vmin is None: vmin = vmin0
+            if vmax is None: vmax = vmax0
+
+        img_face = color.CoolWarm(color.NL(ch_face[1], range=(t_low, t_up)),
+                                   color.NL(ch_face[0], range=(vmin, vmax)))
+        img_edge = color.CoolWarm(color.NL(ch_edge[1], range=(t_low, t_up)),
+                                   color.NL(ch_edge[0], range=(vmin, vmax)))
+
+        density_array = 10 ** np.linspace(vmin, vmax, 100)
+        temperature_array = 10 ** np.linspace(t_low, t_up, 100)
+        Density_cmap, Temperature_cmap = np.meshgrid(density_array, temperature_array, indexing='ij')
+        cmap_density_temperature = color.CoolWarm(color.NL(Temperature_cmap, range=(t_low, t_up)),
+                                                   color.NL(Density_cmap, range=(vmin, vmax)))
+
+        fields = [img_face, img_edge]
+        labels = ['Face-on', 'Edge-on']
+        extent = [-lbox / 2, lbox / 2, -lbox / 2, lbox / 2]
+
+        if showbar == 'bottom':
+            f, axes = plt.subplots(2, 2, width_ratios=[0.5, 0.5],
+                                    height_ratios=[0.85, 0.18], figsize=(11, 6.5))
+            f.subplots_adjust(hspace=0.35, wspace=0.05)
+            for i in range(2):
+                ax = axes[0][i]
+                ax.imshow(fields[i], extent=extent, origin='lower')
+                ax.text(0.05, 0.92, labels[i], color='white', fontsize=15,
+                        weight='bold', transform=ax.transAxes)
+                if i == 0:
+                    ax.set_title(title, fontsize=15)
+                if i == 1:
+                    ax.set_title(self._time_title(t0), fontsize=15)
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+                ax.set_xticks([]); ax.set_yticks([])
+            gs = axes[1, 0].get_gridspec()
+            for ax in axes[1, :]:
+                ax.remove()
+            axbig = f.add_subplot(gs[1, :])
+            axbig.imshow(np.transpose(cmap_density_temperature, axes=(1, 0, 2)),
+                          extent=[vmin, vmax, t_up, t_low], aspect=0.55)
+            axbig.set_xlabel(r'$\log\,\rho$ [$M_\odot$ pc$^{-2}$]', fontsize=13)
+            axbig.set_ylabel(r'$\log\,T$ [K]', fontsize=13)
+
+        elif showbar == 'right':
+            f, axes = plt.subplots(1, 3, width_ratios=[0.45, 0.45, 0.1], figsize=(13, 5))
+            for i in range(2):
+                ax = axes[i]
+                ax.imshow(fields[i], extent=extent, origin='lower')
+                ax.text(0.05, 0.92, labels[i], color='white', fontsize=15,
+                        weight='bold', transform=ax.transAxes)
+                if i == 0:
+                    ax.set_title(title, fontsize=15)
+                if i == 1:
+                    ax.set_title(self._time_title(t0), fontsize=15)
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+                ax.set_xticks([]); ax.set_yticks([])
+            axes[2].imshow(np.transpose(cmap_density_temperature, axes=(1, 0, 2)),
+                            extent=[vmin, vmax, t_up, t_low], aspect=4.1)
+            axes[2].set_ylabel(r'$\log\,T$ [K]', labelpad=4)
+            axes[2].set_xlabel(r'$\log\,\rho$ [$M_\odot$ pc$^{-2}$]', labelpad=2)
+            axes[2].yaxis.tick_right()
+            axes[2].yaxis.set_label_position('right')
+
+        elif showbar == 'none':
+            f, axes = plt.subplots(1, 2, width_ratios=[0.5, 0.5], figsize=(11, 5.5))
+            for i in range(2):
+                ax = axes[i]
+                ax.imshow(fields[i], extent=extent, origin='lower')
+                ax.text(0.05, 0.92, labels[i], color='white', fontsize=15,
+                        weight='bold', transform=ax.transAxes)
+                if i == 0:
+                    ax.set_title(title, fontsize=15)
+                if i == 1:
+                    ax.set_title(self._time_title(t0), fontsize=15)
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+                ax.set_xticks([]); ax.set_yticks([])
+
+        elif showbar == 'blank':
+            f, axes = plt.subplots(1, 2, width_ratios=[0.5, 0.5], figsize=(11, 5.5))
+            for i in range(2):
+                ax = axes[i]
+                ax.imshow(fields[i], extent=extent, origin='lower')
+                ax.set_xticks([]); ax.set_yticks([])
+
+        if savefig_file is not None:
+            plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
+        if show:
+            plt.show()
+        else:
+            plt.close()
+        return f
 
 
 def overlap2_jet_temp_gif(figures_directory, lbox, slab_width, timestep=4):

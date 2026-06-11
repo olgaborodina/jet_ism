@@ -19,6 +19,7 @@ __all__ = [
     'TEMP_HOT_MIN', 'TEMP_WARM_MIN',
     'SnapshotUnits', 'units_from_header', 'units_from_output_dir', 'is_cutout',
     'make_gif',
+    'get_disk_frame',
 ]
 
 # Global constants
@@ -253,3 +254,5 @@ def weighted_std(values, weights=None):
     # Fast and numerically precise:
     variance = np.average((values - average) ** 2, weights=weights)
     return np.sqrt(variance)
+
+from .frames import get_disk_frame

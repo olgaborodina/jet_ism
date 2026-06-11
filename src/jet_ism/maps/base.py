@@ -106,10 +106,10 @@ def overlay(img1,img2,x):
     
     return img3
 
-def cut(part, center, lbox, slab_width, orientation):
+def cut(part, center, lbox, slab_width, orientation, coords_override=None):
     """
     take the entire snapshot and cut a slab from specified projection
-    
+
     Parameters
     ----------
     part: h5py.File(file,'r')['PartType0']
@@ -117,12 +117,18 @@ def cut(part, center, lbox, slab_width, orientation):
     lbox: box length
     slab_width: projection depth
     orientation: projection of 'xy','yz','xz'
-    
+    coords_override: (N,3) array of coordinates to use instead of part['Coordinates'],
+        e.g. disk-aligned coords pre-rotated by the caller. Must have one row per
+        cell in `part`. Default None (use raw Coordinates).
+
     Returns
     -------
     mask and relative position to the center
     """
-    ppos = np.float32(part['Coordinates'][:]) # non-periodic
+    if coords_override is None:
+        ppos = np.float32(part['Coordinates'][:]) # non-periodic
+    else:
+        ppos = np.float32(coords_override)
     ppos -= center
     
     if orientation == 'xy':
