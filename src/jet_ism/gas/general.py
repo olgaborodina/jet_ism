@@ -6,28 +6,84 @@ import h5py    # hdf5 format
 from pathlib import Path
 from scipy.interpolate import RegularGridInterpolator
 
-from .. import (PROTONMASS, BOLTZMANN, mu, GAMMA,
+from .. import (PROTONMASS, BOLTZMANN, mu, GAMMA, KEV_IN_ERG,
                  get_time_from_snap, get_center_vec,
                  megayear, TEMP_HOT_MIN, TEMP_WARM_MIN,
                  units_from_header)
 
 
-def get_temp(snap_data, gamma=GAMMA, approach='local'):
+def get_molecular_h_fraction(snap_data):
+    """
+    Fraction of hydrogen nuclei bound in H2, restricted to the neutral hydrogen.
+    Input: snap_data (snapshot data)
+    Output: array of H2 fractions in [0, 0.5]
+
+    SMUGGLE's MolecularHFrac is the Krumholz-McKee-Tumlinson column density
+    prescription (src/SMUGGLE/H2_frac.c), a function of density, metallicity and
+    the density gradient only. It carries no temperature or ionization
+    dependence and is evaluated for every active gas cell, so it returns large
+    values in hot ionized gas where no H2 survives. Multiplying by
+    NeutralHydrogenAbundance limits H2 to the hydrogen that can actually host it.
+    """
+    if 'PartType0/MolecularHFrac' not in snap_data:
+        raise KeyError(
+            "molecular=True needs PartType0/MolecularHFrac, written by SMUGGLE runs "
+            "with SMUGGLE_OUTPUT_MOLECULAR_FRACTION. This snapshot has no molecular "
+            "field (TNG runs track no H2), so pass molecular=False.")
+    return (snap_data['PartType0/MolecularHFrac'][:]
+            * snap_data['PartType0/NeutralHydrogenAbundance'][:])
+
+
+def get_hydrogen_helium_fractions(snap_data):
+    """
+    Per-cell hydrogen and helium mass fractions.
+    Input: snap_data (snapshot data)
+    Output: (X, Y), arrays when the run tracks GFM_Metals, scalars otherwise
+
+    GFM writes the hydrogen and helium mass fractions in the first two columns of
+    PartType0/GFM_Metals, so enriched cells can be treated with their actual
+    composition instead of the primordial X = 0.76. Runs without GFM fall back to
+    the primordial values, which reproduce the fixed-X result exactly.
+    """
+    try:
+        metals = snap_data['PartType0/GFM_Metals']
+        return metals[:, 0], metals[:, 1]
+    except (KeyError, IndexError, ValueError):
+        X_primordial = 0.76
+        return X_primordial, 1 - X_primordial
+
+
+def get_mean_molecular_weight(snap_data, molecular=False):
+    """
+    Calculate mean molecular weight for cells in file
+    Input: snap_data (snapshot data),
+           molecular (include H2 in the mean molecular weight, SMUGGLE only, default is False)
+    Output: mean molecular weight in units of the proton mass
+    """
+    X, Y = get_hydrogen_helium_fractions(snap_data)
+    n_electrons = snap_data['PartType0/ElectronAbundance'][:]
+    f_h2 = get_molecular_h_fraction(snap_data) if molecular else 0.0
+    # reduces to 4 / (3X + 1 + 4X ne) when f_h2 = 0 and Y = 1 - X
+    return 1 / (X * (1 - f_h2 / 2) + Y / 4 + X * n_electrons)
+
+
+def get_temp(snap_data, gamma=GAMMA, approach='local', molecular=False):
     """
     Calculate temperature for cells in file
     Input: snap_data (snapshot data),
-           gamma (adiabatic index, unitless, default is GAMMA), 
+           gamma (adiabatic index, unitless, default is GAMMA),
            approach (uniform or local, depending on how we want to estimate mean molecular weight mu, default is local)
+           molecular (include H2 in the mean molecular weight, SMUGGLE only, default is False)
     Output: temperature in Kelvin
     """
-    X = 0.76
     u = units_from_header(snap_data)
-    n_electrons = snap_data['PartType0/ElectronAbundance'][:]
     utherm = snap_data['PartType0/InternalEnergy'][:]
     if approach == 'uniform':
+        if molecular:
+            raise ValueError("molecular=True requires approach='local'")
         return (gamma - 1) * utherm  * PROTONMASS * mu / BOLTZMANN * u.velocity * u.velocity
     elif approach == 'local':
-        mu_local = 4 / (3 * X + 1 + 4 * X * n_electrons)
+        mu_local = get_mean_molecular_weight(snap_data, molecular=molecular)
         return (gamma - 1) * utherm  * PROTONMASS * mu_local / BOLTZMANN * u.velocity * u.velocity
     else:
         raise ValueError("Invalid approach option, must be 'uniform' or 'local'")
@@ -60,16 +116,28 @@ def get_thermal_energy(snap_data):
     """    
     return snap_data['PartType0/InternalEnergy'][:] * snap_data['PartType0/Masses'][:]
 
-def get_entropy(snap_data):
+def get_entropy(snap_data, electrons=True):
     """
-    Calculate entropy for all cells in file
-    Input: snap_data (snapshot data)
-    Output: entropy in cgs units
+    Calculate the entropic function K = kT / n^(2/3) for all cells in file
+    Input: snap_data (snapshot data),
+           electrons (use the electron number density, the X-ray convention, and
+                      the total particle number density if False, default is True)
+    Output: entropy in keV cm^2
+
+    With electrons=True the result is directly comparable to observed cluster and
+    halo entropy profiles, but is infinite where ElectronAbundance is zero (0.7%
+    of cells in the SMUGGLE runs, all cold neutral gas). electrons=False stays
+    finite everywhere.
     """
     u = units_from_header(snap_data)
-    temperatures = get_temp(snap_data, GAMMA)
-    densities = snap_data['PartType0/Density'][:] * u.rho_to_numdensity
-    return temperatures * densities ** (-2/3) * snap_data['PartType0/Masses'][:] * u.mass
+    temperatures = get_temp(snap_data)
+    density = snap_data['PartType0/Density'][:] * u.density
+    if electrons:
+        X, _ = get_hydrogen_helium_fractions(snap_data)
+        numdensity = snap_data['PartType0/ElectronAbundance'][:] * X * density / PROTONMASS
+    else:
+        numdensity = density / (get_mean_molecular_weight(snap_data) * PROTONMASS)
+    return BOLTZMANN * temperatures / KEV_IN_ERG / numdensity ** (2 / 3)
 
 def get_mass_of_phases(output_directory, onekpc=False):
     """
