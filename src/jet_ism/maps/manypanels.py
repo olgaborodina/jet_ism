@@ -6,6 +6,7 @@ from .get_channel import *
 from .onepanel import _draw_jet_contour
 
 import matplotlib.font_manager as fm
+import warnings
 
 class snapshot2:
     """
@@ -48,7 +49,8 @@ class snapshot2:
 
 
     def overlap2_jet_temp(self, lbox, slab_width=None, imsize=2000, orientation='xy', show=True, center=None, cmap_jet='plasma', showbar='bottom', title='', vmin=-2, vmax=2, jmin=-5, jmax=-0, tmin=2.5, tmax=7, savefig_file=None, t0=0,
-                            scalebar_size=None, scalebar_label=None):
+                            scalebar_size=None, scalebar_label=None,
+                            type='gas', r_max_kpc=15.0, T_max=1e5):
         """
         plot jet map together with gas density+temp map
 
@@ -57,7 +59,9 @@ class snapshot2:
         lbox: box length
         slab_width: projection depth
         imsize: Npixel of the image
-        orientation: projection of 'xy','yz','xz'
+        orientation: projection of 'xy','yz','xz', or 'disk' for the edge-on view
+            of the disk-aligned frame from get_disk_frame (disk normal along the
+            image vertical, so the disk lies edge-on across the panel)
         showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
         show: whether to show the plot, boolean, default True
         savefig_file: filename to save the figure, default None (not saving)
@@ -65,11 +69,38 @@ class snapshot2:
         tmin, tmax: color range for the temperature map in log scale, default (2.5, 7.0)
         jmin, jmax: color range for the jet map in log scale, default (-5, 0)
         vmin, vmax: color range for the density map in log scale, default None (1 and 99 percentiles)
-        center: center of the box, default None (box center)
+        center: center of the box, default None (box center). Ignored with a
+            warning when orientation='disk', which always centers on the BH.
+        type: {'gas', 'stars'}. orientation='disk' only. Which population defines
+            the disk normal. 'stars' always recomputes the axis from PartType4,
+            ignoring the gas-aligned RotatedCoordinates when present.
+        r_max_kpc: kpc. orientation='disk' only. Only particles within this radius
+            of the BH define the disk normal; pass None to use all of them.
+        T_max: K. orientation='disk' only. Upper temperature cut on the gas that
+            sets the axis (type='gas').
         """
         _check_showbar(showbar)
         BoxSize = self.BoxSize
-        if center == None:
+        coords_disk = None
+        if orientation == 'disk':
+            # Rotate into the BH-centered disk frame (normal -> +z) and project
+            # along y, so the disk normal stays vertical in the image.
+            with h5py.File(self.fn, 'r') as part:
+                coords_disk, _, _ = get_disk_frame(part, T_max=T_max,
+                                                   r_max_kpc=r_max_kpc, type=type)
+            orientation = 'xz'
+            if center is not None:
+                # A box-frame center would select no cells in the disk frame and
+                # blow up downstream on an empty array, so drop it rather than fail.
+                warnings.warn(
+                    "orientation='disk' already centers on the black hole; "
+                    "the center argument is ignored.", stacklevel=2)
+            center = np.zeros(3)
+        elif orientation not in ('xy', 'yz', 'xz'):
+            raise ValueError(
+                f"orientation must be one of ('xy', 'yz', 'xz', 'disk'), got {orientation!r}"
+            )
+        elif center is None:
             center = self.center
         if scalebar_size is None:
             scalebar_size = _nice_scalebar_size(lbox)
@@ -86,8 +117,9 @@ class snapshot2:
         #f.tight_layout()
         # gas rho temp
         channels = get_channel_gas_rhotemp(self.fn,center=center,lbox=lbox,slab_width=slab_width,
-                                   imsize=imsize,orientation=orientation)
-        
+                                   imsize=imsize,orientation=orientation,
+                                   coords_override=coords_disk)
+
         x = channels[0][channels[0]>0]
         
         vmin0,vmax0 = np.log10(np.percentile(x, 1)), np.log10(np.percentile(x, 99))
@@ -103,7 +135,8 @@ class snapshot2:
         # jet tracer
         jetmap = make_colormap(cmap_jet)
         channels = get_channel_jet_tracer(self.fn,center=center,lbox=lbox,slab_width=slab_width,
-                                          imsize=imsize,jetcolumn=-1,orientation=orientation)
+                                          imsize=imsize,jetcolumn=-1,orientation=orientation,
+                                          coords_override=coords_disk)
         
         _img_jet = jetmap(color.NL(channels[1],range=(jmin, jmax)),color.NL(cn0, range=(-7,-6)))
         scale = color.NL(channels[1],range=(jmin, jmax))
@@ -221,7 +254,7 @@ class snapshot2:
     def overlap2_disk_temp(self, lbox, slab_width=None, imsize=2000,
                             showbar='bottom', show=True, savefig_file=None, t0=0,
                             tmin=2.5, tmax=7.0, vmin=-2, vmax=2, title='',
-                            T_max=1e5, r_max_kpc=15.0,
+                            T_max=1e5, r_max_kpc=15.0, type='gas',
                             scalebar_size=None, scalebar_label=None):
         """
         Two-panel face-on and edge-on density+temperature maps using disk-aligned
@@ -235,7 +268,12 @@ class snapshot2:
         showbar : 'bottom' | 'right' | 'none' | 'blank'
         tmin, tmax : log temperature range for color
         vmin, vmax : log density range for color (None -> 1/99 percentile auto)
-        T_max, r_max_kpc : passed to get_disk_frame; cold-gas L axis cutoff
+        T_max : K. Upper temperature cut on the gas that sets the axis (type='gas').
+        r_max_kpc : kpc. Only particles within this radius of the BH define the
+            disk normal; pass None to use all of them.
+        type : {'gas', 'stars'}. Which population sets the disk normal. 'stars'
+            always recomputes the axis from PartType4, ignoring the gas-aligned
+            RotatedCoordinates when present.
         title : optional title above the face-on panel
         """
         _check_showbar(showbar)
@@ -246,7 +284,8 @@ class snapshot2:
         t_low, t_up = tmin, tmax
 
         with h5py.File(self.fn, 'r') as part:
-            coords_disk, _, axis_info = get_disk_frame(part, T_max=T_max, r_max_kpc=r_max_kpc)
+            coords_disk, _, axis_info = get_disk_frame(part, T_max=T_max,
+                                                       r_max_kpc=r_max_kpc, type=type)
 
         center_zero = np.zeros(3)
         ch_face = get_channel_gas_rhotemp(self.fn, center=center_zero, lbox=lbox,

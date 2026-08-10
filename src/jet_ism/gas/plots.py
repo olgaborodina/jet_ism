@@ -152,7 +152,7 @@ def t_histogram_gif(figures_directory, timestep=4):
     _make_gif(ifilename, ofilename, timestep)
 
 
-def phase_diagram(output_directory, snapshot_number, xmin=-3, xmax=8, ymin=0, ymax=9, vmin=1e-5, vmax=0.3e0, savefig=False, mask=None, title_suffix=''):
+def phase_diagram(output_directory, snapshot_number, approach='local', primordial=True, molecular=False, xmin=-3, xmax=8, ymin=0, ymax=9, vmin=1e-5, vmax=0.3e0, savefig=False, mask=None, title_suffix=''):
     """
     Plot the phase diagram for the given snapshot number and in a given output directory
     Input: output_directory (string, location of the output files)
@@ -182,7 +182,7 @@ def phase_diagram(output_directory, snapshot_number, xmin=-3, xmax=8, ymin=0, ym
     time = get_time_from_snap(snap_data)
     masses = snap_data['PartType0/Masses'][:]
     densities = snap_data['PartType0/Density'][:] * u.rho_to_numdensity
-    temperatures = get_temp(snap_data, GAMMA)
+    temperatures = get_temp(snap_data, GAMMA, approach=approach, primordial=primordial, molecular=molecular)
 
     if mask is not None:
         mask = np.asarray(mask, dtype=bool)

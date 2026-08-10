@@ -34,7 +34,7 @@ def get_molecular_h_fraction(snap_data):
             * snap_data['PartType0/NeutralHydrogenAbundance'][:])
 
 
-def get_hydrogen_helium_fractions(snap_data):
+def get_hydrogen_helium_fractions(snap_data, primordial=True):
     """
     Per-cell hydrogen and helium mass fractions.
     Input: snap_data (snapshot data)
@@ -45,29 +45,44 @@ def get_hydrogen_helium_fractions(snap_data):
     composition instead of the primordial X = 0.76. Runs without GFM fall back to
     the primordial values, which reproduce the fixed-X result exactly.
     """
-    try:
-        metals = snap_data['PartType0/GFM_Metals']
-        return metals[:, 0], metals[:, 1]
-    except (KeyError, IndexError, ValueError):
+    if primordial:
         X_primordial = 0.76
         return X_primordial, 1 - X_primordial
+    else:
+        try:
+            metals = snap_data['PartType0/GFM_Metals']
+            return metals[:, 0], metals[:, 1]
+        except (KeyError, IndexError, ValueError):
+            raise ValueError('no GFM_Metals property, use primordial=True')
 
 
-def get_mean_molecular_weight(snap_data, molecular=False):
+
+def get_mean_molecular_weight(snap_data, primordial=True, molecular=False):
     """
     Calculate mean molecular weight for cells in file
     Input: snap_data (snapshot data),
-           molecular (include H2 in the mean molecular weight, SMUGGLE only, default is False)
+           molecular (include H2 in the mean molecular weight, SMUGGLE only, default is False;
+                      H2 is only counted where the atomic temperature is below TEMP_WARM_MIN)
     Output: mean molecular weight in units of the proton mass
     """
-    X, Y = get_hydrogen_helium_fractions(snap_data)
+    X, Y = get_hydrogen_helium_fractions(snap_data, primordial=primordial)
     n_electrons = snap_data['PartType0/ElectronAbundance'][:]
-    f_h2 = get_molecular_h_fraction(snap_data) if molecular else 0.0
-    # reduces to 4 / (3X + 1 + 4X ne) when f_h2 = 0 and Y = 1 - X
+    # reduces to 4 / (3X + 1 + 4X ne) when Y = 1 - X
+    mu_atomic = 1 / (X + Y / 4 + X * n_electrons)
+    if not molecular:
+        return mu_atomic
+    # KMT MolecularHFrac is temperature-blind (density/metallicity/gradient only), so it
+    # labels dense warm gas as molecular even where H2 cannot survive — notably the
+    # photoionization-clamped cells held at PhotoionizationGasTemp (~1e4-2e4 K). Trust it
+    # only in cold gas: gate on the atomic temperature being below TEMP_WARM_MIN.
+    u = units_from_header(snap_data)
+    T_atomic = ((GAMMA - 1) * snap_data['PartType0/InternalEnergy'][:]
+                * PROTONMASS * mu_atomic / BOLTZMANN * u.velocity * u.velocity)
+    f_h2 = np.where(T_atomic < TEMP_WARM_MIN, get_molecular_h_fraction(snap_data), 0.0)
     return 1 / (X * (1 - f_h2 / 2) + Y / 4 + X * n_electrons)
 
 
-def get_temp(snap_data, gamma=GAMMA, approach='local', molecular=False):
+def get_temp(snap_data, gamma=GAMMA, approach='local', primordial=True, molecular=False):
     """
     Calculate temperature for cells in file
     Input: snap_data (snapshot data),
@@ -83,7 +98,7 @@ def get_temp(snap_data, gamma=GAMMA, approach='local', molecular=False):
             raise ValueError("molecular=True requires approach='local'")
         return (gamma - 1) * utherm  * PROTONMASS * mu / BOLTZMANN * u.velocity * u.velocity
     elif approach == 'local':
-        mu_local = get_mean_molecular_weight(snap_data, molecular=molecular)
+        mu_local = get_mean_molecular_weight(snap_data, primordial=primordial, molecular=molecular)
         return (gamma - 1) * utherm  * PROTONMASS * mu_local / BOLTZMANN * u.velocity * u.velocity
     else:
         raise ValueError("Invalid approach option, must be 'uniform' or 'local'")

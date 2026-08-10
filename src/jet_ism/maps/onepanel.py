@@ -467,6 +467,97 @@ class snapshot:
         return f
 
 
+    def overlap_pressure_ratio(self, lbox, slab_width=None, imsize=2000, orientation='xy', show=True,
+                         showbar='bottom', fmin=-15, fmax=-9, vmin=-2, vmax=2, center=None,
+                         savefig_file=None, t0=0, scalebar_size=None, scalebar_label=None):
+        """
+        plo thermal pressure to ram pressure map (log scale)
+
+        Parameters
+        ----------
+        lbox: box length
+        slab_width: projection depth
+        orientation: projection of 'xy','yz','xz'
+        imsize: Npixel of the image
+        show: whether to show the plot, boolean, default True
+        showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
+        fmin, fmax: color range for the pressure ratio map in log10, default (-15, -9)
+        vmin, vmax: color range for the density map in log scale, default (-2, 2)
+        center: center of the box, default None (box center)
+        savefig_file: filename to save the figure, default None (not saving)
+        t0: time offset for the title in Myr, default 0
+        """
+        _check_showbar(showbar)
+        BoxSize = self.BoxSize
+        if center is None:
+            center = self.center
+        if scalebar_size is None:
+            scalebar_size = _nice_scalebar_size(lbox)
+        if scalebar_label is None:
+            scalebar_label = f'{scalebar_size:g}'
+
+        cn0 = np.ones((imsize, imsize)) * 1e-6  # dens placeholder
+        cn1 = np.ones((imsize, imsize)) * 1e4   # temp placeholder
+        t_low, t_up = 2.0, 7.0
+
+        # mass-weighted pressure
+        channels_p = get_channel_pressure(self.fn, center=center, lbox=lbox, slab_width=slab_width,
+                                        imsize=imsize, orientation=orientation)
+        channels_ramp = get_channel_ram_pressure(self.fn, center=center, lbox=lbox, slab_width=slab_width,
+                                        imsize=imsize, orientation=orientation)
+        img2 = shockmap(color.NL(channels_p[1] / channels_ramp[1], range=(fmin, fmax)), color.NL(cn0, range=(-7, -6)))
+
+        # cmap for colorbar
+        pressure_array = 10 ** np.linspace(fmin, fmax, 100)
+        density_array = 10 ** np.linspace(vmin, vmax, 100)
+        Density_cmap, P_cmap = np.meshgrid(density_array, pressure_array, indexing='ij')
+        cbar_p = shockmap(color.NL(P_cmap, range=(fmin, fmax)),
+                          color.NL(np.ones_like(Density_cmap) * 1e-6, range=(-7, -6)))
+
+        if showbar == 'bottom':
+            f, axes = plt.subplots(2, 1, height_ratios=[0.93, 0.2], figsize=(5.2, 5 / 0.7))
+            f.subplots_adjust(hspace=0.3)
+            axes[0].imshow(img2, extent=[0, lbox, 0, lbox], origin='lower')
+            axes[0].set_title(self._time_title(t0), fontsize=18)
+            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            axes[0].set_xticks([]); axes[0].set_yticks([])
+
+            axes[1].imshow(cbar_p, extent=[fmin, fmax, fmin, fmax], aspect=0.055, origin='lower')
+            axes[1].set_xlabel(r'thermal / ram pressure ', labelpad=2)
+            axes[1].set_yticks([])
+        elif showbar == 'right':
+            f, axes = plt.subplots(1, 2, figsize=(7, 5), width_ratios=[0.4, 0.1])
+            axes[0].imshow(img2, extent=[0, lbox, 0, lbox], origin='lower')
+            axes[0].set_title(self._time_title(t0), fontsize=18)
+            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            axes[0].set_xticks([]); axes[0].set_yticks([])
+
+            axes[1].imshow(np.transpose(cbar_p, axes=(1, 0, 2)),
+                           extent=[fmin, fmax, fmin, fmax], aspect='auto', origin='lower')
+            axes[1].set_ylabel(r'thermal / ram pressure', labelpad=4)
+            axes[1].set_xticks([])
+            axes[1].yaxis.tick_right()
+            axes[1].yaxis.set_label_position('right')
+        elif showbar == 'none':
+            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            ax.imshow(img2, extent=[0, lbox, 0, lbox], origin='lower')
+            ax.set_title(self._time_title(t0), fontsize=18)
+            add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+            ax.set_xticks([]); ax.set_yticks([])
+        elif showbar == 'blank':
+            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            ax.imshow(img2, extent=[0, lbox, 0, lbox], origin='lower')
+            ax.set_xticks([]); ax.set_yticks([])
+
+        if savefig_file is not None:
+            plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
+        if show == True:
+            plt.show()
+        else:
+            plt.close()
+        return f
+    
+
     def overlap_temp(self, lbox, slab_width=None, imsize=2000, orientation='xy', showbar='bottom',
                     show=True, savefig_file=None, t0=0, tmin=2.5, tmax=7.0, vmin=-2, vmax=2, center=None,
                     scalebar_size=None, scalebar_label=None):
@@ -537,7 +628,7 @@ class snapshot:
             add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
-            axes[1].imshow(np.transpose(cmap_density_temperature, axes=(1, 0, 2)), extent=[vmin, vmax, t_up, t_low], aspect=4.1)
+            axes[1].imshow(np.transpose(cmap_density_temperature, axes=(1, 0, 2)), extent=[vmin, vmax, t_low, t_up], aspect=4.1, origin='lower')
             axes[1].set_ylabel('log (temperature [K])', labelpad=4)
             axes[1].set_xlabel(r'log ($\rho$ [$M_\odot$ pc$^{-2}$])', labelpad=2)
             axes[1].yaxis.tick_right()
@@ -1103,7 +1194,7 @@ class snapshot:
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(np.transpose(cmap_density_temperature, axes=(1, 0, 2)),
-                           extent=[vmin, vmax, t_up, t_low], aspect=4.1)
+                           extent=[vmin, vmax, t_low, t_up], aspect=4.1, origin='lower')
             axes[1].set_ylabel('log (temperature [K])', labelpad=4)
             axes[1].set_xlabel(r'log ($\rho$ [$M_\odot$ pc$^{-2}$])', labelpad=2)
             axes[1].yaxis.tick_right()
@@ -1344,7 +1435,7 @@ def overlap_jet_contour(snapshot_turb, snapshot_jet, lbox, slab_width=None, imsi
         add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
         axes[0].set_xticks([]); axes[0].set_yticks([])
 
-        axes[1].imshow(np.transpose(cmap_density, axes=(1, 0, 2)), extent=[t_up, t_low, vmax, vmin], aspect=10)
+        axes[1].imshow(np.transpose(cmap_density, axes=(1, 0, 2)), extent=[t_low, t_up, vmax, vmin], aspect=10, origin='lower')
         axes[1].set_xticks([])
         axes[1].set_ylabel(r'log ($\rho$ [$M_\odot$ pc$^{-2}$])', labelpad=2)
         axes[1].yaxis.tick_right()

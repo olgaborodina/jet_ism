@@ -126,9 +126,11 @@ def cut(part, center, lbox, slab_width, orientation, coords_override=None):
     mask and relative position to the center
     """
     if coords_override is None:
-        ppos = np.float32(part['Coordinates'][:]) # non-periodic
+        ppos = np.float32(part['Coordinates'][:]) # non-periodic, fresh read: safe to shift in place
     else:
-        ppos = np.float32(coords_override)
+        # copy: np.float32() on an already-float32 array returns a view, and the
+        # caller reuses coords_override across several cut() calls
+        ppos = np.array(coords_override, dtype=np.float32)
     ppos -= center
     
     if orientation == 'xy':
@@ -143,6 +145,59 @@ def cut(part, center, lbox, slab_width, orientation, coords_override=None):
     mask &= np.abs(ppos[:,d3]) < 0.5 * slab_width
 
     return mask, ppos[mask]
+
+MAXSML = 59.0  # gaepsi2 abandons its SPH kernel at sml >= 60 px
+
+
+def paint_multires(pos, sml, data, shape, mask=None, nproc=8, maxsml=MAXSML):
+    """
+    Drop-in replacement for gaepsi2.painter.paint that keeps the SPH kernel
+    for cells of any size.
+
+    gaepsi2 only evaluates its cubic-spline kernel while sml < 60 pixels. Above
+    that it silently falls back to a flat top-hat: the cell's weight spread
+    uniformly over a (2*sml+1)^2 pixel square. In wide-field or thick-slab maps
+    the coarse low-density cells cross that limit and show up as hard-edged
+    squares tiled over the smooth ISM.
+
+    Here those cells are instead painted with the same smooth kernel on a
+    grid coarsened by 2**k, chosen per cell so sml/2**k stays under the limit,
+    and the result is resampled back. Per-channel sums are preserved, so
+    column densities and mass-weighted quantities are unchanged.
+
+    Parameters match painter.paint, except `nproc` replaces its `np`.
+    """
+    imsize = shape[0]
+    out = np.zeros((len(data),) + tuple(shape), dtype='f8')
+
+    level = np.zeros(len(sml), dtype=int)
+    big = sml > maxsml
+    level[big] = np.ceil(np.log2(sml[big] / maxsml)).astype(int)
+
+    for k in range(level.max() + 1):
+        sel = level == k
+        if mask is not None:
+            sel &= mask
+        if not sel.any():
+            continue
+        f = 2 ** k
+        csize = int(np.ceil(imsize / f))
+
+        cpos = np.array(pos[sel], dtype='f4')
+        cpos[:, :2] /= f
+        csml = np.array(sml[sel] / f, dtype='f4')
+        csml[csml < 1] = 1
+
+        chan = painter.paint(cpos, csml, [np.asarray(d)[sel] for d in data],
+                             (csize, csize), np=nproc)
+        if f > 1:
+            # replicate each coarse pixel over f x f fine pixels, conserving the sum
+            chan = np.repeat(np.repeat(chan, f, axis=1), f, axis=2)
+            chan = chan[:, :imsize, :imsize] / (f * f)
+        out += chan
+
+    return out
+
 
 def pos2device(ppos, lbox, slab_width, imsize, orientation):
     """

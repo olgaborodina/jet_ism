@@ -60,29 +60,33 @@ def get_channel_gas_rhotemp(file, center, lbox, slab_width=None,
     
     #---------------------------------------    
     gasdev = pos2device(gaspos, lbox, slab_width, imsize, orientation) 
-    channels = painter.paint(gasdev, psml, [gasm, gasm*gast], (imsize, imsize), np=8)
+    channels = paint_multires(gasdev, psml, [gasm, gasm*gast], (imsize, imsize), nproc=8)
     channels[1] /= channels[0]
     
     return channels
 
 def get_channel_jet_tracer(file, center, lbox, slab_width=None, jetcolumn=-1,
-                           imsize=2000, smlfac=1.0, orientation='xy', weight='tracer'):
+                           imsize=2000, smlfac=1.0, orientation='xy', weight='tracer',
+                           coords_override=None):
     """
     Get channels of the jet tracer
     Input: file (filename, including directory)
            center (3-vector, center of the box)
-           lbox (float, box length) 
+           lbox (float, box length)
            slab_width (float, projection depth, default is lbox)
            jetcolumn (int, if jet tracer is a vector, which column to use, default is -1, the last column)
-           imsize (int, image size, default is 2000)  
+           imsize (int, image size, default is 2000)
            smlfac (float, smoothing length factor, default is 1.0)
            orientation (string, projection of 'xy','yz','xz', default is 'xy')
            weight (string, 'mass' or 'tracer', default is 'tracer', whether to return mass weighted jet tracer or just jet tracer)
+           coords_override ((N,3) array, optional): pre-rotated PartType0 coords used
+               for the slab/projection cut instead of the raw Coordinates field.
+               Pass disk-aligned coords for face-on/edge-on views.
     Output: channels (2, imsize, imsize), channels[0]: column density, channels[1]: weighted jet tracer
     """
     if slab_width is None:
         slab_width = lbox
-    
+
     part = h5py.File(file,'r')['PartType0']
     if 'Jet_Tracer' not in part:
         raise RuntimeError(
@@ -90,7 +94,8 @@ def get_channel_jet_tracer(file, center, lbox, slab_width=None, jetcolumn=-1,
             "get_channel_jet_tracer (and overlap_jet/overlap_jet_contour/overlap2_jet_temp) "
             "require the custom-jet Arepo run. TNG cutouts and standard Arepo snapshots don't have it."
         )
-    mask, gaspos= cut(part, center, lbox, slab_width, orientation)
+    mask, gaspos= cut(part, center, lbox, slab_width, orientation,
+                      coords_override=coords_override)
 
     gasm = part['Masses'][:][mask]
     gasvol = gasm / part['Density'][:][mask]
@@ -108,10 +113,10 @@ def get_channel_jet_tracer(file, center, lbox, slab_width=None, jetcolumn=-1,
     #---------------------------------------
     gasdev = pos2device(gaspos,lbox,slab_width,imsize,orientation) 
     if weight=='mass':
-        channels = painter.paint(gasdev, psml, [gasm, gasm * gasjet], (imsize, imsize), np=8)    
+        channels = paint_multires(gasdev, psml, [gasm, gasm * gasjet], (imsize, imsize), nproc=8)    
         channels[1] /= channels[0]
     elif weight=='tracer':
-        channels = painter.paint(gasdev, psml, [gasm, gasjet], (imsize, imsize), np=8)
+        channels = paint_multires(gasdev, psml, [gasm, gasjet], (imsize, imsize), nproc=8)
     else:
         raise NotImplementedError
     return channels
@@ -151,7 +156,7 @@ def get_channel_shock(file, center, lbox, slab_width=None, shockcolumn=-1,
     
     #---------------------------------------
     gasdev = pos2device(gaspos,lbox, slab_width, imsize,orientation) 
-    channels = painter.paint(gasdev, psml, [gasshock], (imsize, imsize), np=8)
+    channels = paint_multires(gasdev, psml, [gasshock], (imsize, imsize), nproc=8)
     return channels
 
 def get_channel_soundspeed(file,center, lbox, slab_width=None, sscolumn=-1,
@@ -189,7 +194,7 @@ def get_channel_soundspeed(file,center, lbox, slab_width=None, sscolumn=-1,
     
     #---------------------------------------
     gasdev = pos2device(gaspos,lbox, slab_width, imsize, orientation)
-    channels = painter.paint(gasdev, psml, [gassoundspeed], (imsize, imsize), np=8)
+    channels = paint_multires(gasdev, psml, [gassoundspeed], (imsize, imsize), nproc=8)
     return channels
 
 
@@ -223,11 +228,47 @@ def get_channel_pressure(file, center, lbox, slab_width=None,
     psml[psml < 1] = 1
 
     gasdev = pos2device(gaspos, lbox, slab_width, imsize, orientation)
-    channels = painter.paint(gasdev, psml, [gasm, gasm * gaspressure], (imsize, imsize), np=8)
+    channels = paint_multires(gasdev, psml, [gasm, gasm * gaspressure], (imsize, imsize), nproc=8)
     channels[1] /= channels[0]
 
     return channels
 
+
+
+def get_channel_ram_pressure(file, center, lbox, slab_width=None,
+                         imsize=2000, smlfac=1.0, orientation='xy'):
+    """
+    Get channels of the gas density and mass weighted thermal pressure (cgs, dyn/cm^2)
+    Input: file (filename, including directory)
+           center (3-vector, center of the box)
+           lbox (float, box length)
+           slab_width (float, projection depth, default is lbox)
+           imsize (int, image size, default is 2000)
+           smlfac (float, smoothing length factor, default is 1.0)
+           orientation (string, projection of 'xy','yz','xz', default is 'xy')
+    Output: channels (2, imsize, imsize), channels[0]: column mass, channels[1]: mass weighted thermal pressure
+    """
+    if slab_width is None:
+        slab_width = lbox
+
+    part = h5py.File(file, 'r')
+    mask, gaspos = cut(part['PartType0'], center, lbox, slab_width, orientation)
+
+    gasm = part['PartType0/Masses'][:][mask]
+    gasvol = gasm / part['PartType0/Density'][:][mask]
+    gassl = smlfac * (gasvol ** (1 / 3))
+
+    gaspressure = calculate_ram_pressure(part)[mask]
+
+    p_resolution = lbox / imsize
+    psml = gassl / p_resolution
+    psml[psml < 1] = 1
+
+    gasdev = pos2device(gaspos, lbox, slab_width, imsize, orientation)
+    channels = paint_multires(gasdev, psml, [gasm, gasm * gaspressure], (imsize, imsize), nproc=8)
+    channels[1] /= channels[0]
+
+    return channels
 
 def get_channel_sigma_velocity(file, center, lbox, slab_width=None,
                                imsize=2000, smlfac=1.0, orientation='xy',
@@ -286,9 +327,9 @@ def get_channel_sigma_velocity(file, center, lbox, slab_width=None,
     psml[psml < 1] = 1
 
     gasdev = pos2device(gaspos, lbox, slab_width, imsize, orientation)
-    chan = painter.paint(gasdev, psml,
+    chan = paint_multires(gasdev, psml,
                          [w, w * v_los, w * v_los * v_los],
-                         (imsize, imsize), np=8)
+                         (imsize, imsize), nproc=8)
 
     sumw = chan[0]
     nz = sumw > 0
@@ -473,10 +514,10 @@ def get_channel_sfr(file, center, lbox, slab_width=None, sfrcolumn=-1,
     #---------------------------------------
     gasdev = pos2device(gaspos,lbox,slab_width,imsize,orientation) 
     if weight=='mass':
-        channels = painter.paint(gasdev, psml, [gasm, gasm * gassfr], (imsize, imsize), np=8)    
+        channels = paint_multires(gasdev, psml, [gasm, gasm * gassfr], (imsize, imsize), nproc=8)    
         channels[1] /= channels[0]
     elif weight=='sfr':
-        channels = painter.paint(gasdev, psml, [gasm, gassfr], (imsize, imsize), np=8)
+        channels = paint_multires(gasdev, psml, [gasm, gassfr], (imsize, imsize), nproc=8)
     else:
         raise NotImplementedError
     return channels
@@ -521,10 +562,10 @@ def get_channel_random(file, mask_random, center, lbox, slab_width=None,
     #---------------------------------------
     gasdev = pos2device(gaspos,lbox,slab_width,imsize,orientation) 
     if weight=='mass':
-        channels = painter.paint(gasdev, psml, [gasm, gasm * gas_random_cut], (imsize, imsize), np=8)    
+        channels = paint_multires(gasdev, psml, [gasm, gasm * gas_random_cut], (imsize, imsize), nproc=8)    
         channels[1] /= channels[0]
     elif weight==None:
-        channels = painter.paint(gasdev, psml, [gasm, gas_random_cut], (imsize, imsize), np=8)     
+        channels = paint_multires(gasdev, psml, [gasm, gas_random_cut], (imsize, imsize), nproc=8)     
     else:
         raise NotImplementedError
     return channels
@@ -618,10 +659,10 @@ def get_channel_coolingtime(file, center, lbox, slab_width=None, cooltimecolumn=
     #---------------------------------------
     gasdev = pos2device(gaspos,lbox,slab_width,imsize,orientation) 
     if weight=='mass':
-        channels = painter.paint(gasdev, psml, [gasm, gasm * gascooltime], (imsize, imsize), np=8)    
+        channels = paint_multires(gasdev, psml, [gasm, gasm * gascooltime], (imsize, imsize), nproc=8)    
         channels[1] /= channels[0]
     elif weight=='none':
-        channels = painter.paint(gasdev, psml, [gasm, gascooltime], (imsize, imsize), np=8)
+        channels = paint_multires(gasdev, psml, [gasm, gascooltime], (imsize, imsize), nproc=8)
     else:
         raise NotImplementedError
     return channels
