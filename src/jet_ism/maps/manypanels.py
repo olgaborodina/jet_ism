@@ -1104,7 +1104,13 @@ class snapshot2:
                            extent=[tmin, tmax, lo, hi], aspect='auto',
                            origin='lower')
                 cax.set_xlabel(r'$\log\,T$ [K]', fontsize=10)
-                cax.tick_params(labelsize=8)
+                # Pin the tick geometry instead of inheriting it. styles.make_scientific
+                # loads the 'science' style, which points ticks inward and adds them
+                # to the top and right; on an image colorbar that puts marks inside
+                # the dark bar and on two edges that carry no numbers, so the marks
+                # and their labels end up on opposite sides.
+                cax.tick_params(which='both', labelsize=8, direction='out',
+                                top=False, right=False)
                 # the bar is short, so cap the rho ticks rather than let them crowd
                 cax.yaxis.set_major_locator(MaxNLocator(3))
                 # same quantity on every bar, only the range differs, so one
