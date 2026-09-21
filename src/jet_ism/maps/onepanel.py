@@ -1,6 +1,7 @@
 from .. import (unit_velocity, unit_length, unit_mass, unit_time_in_megayr, PROTONMASS, BOLTZMANN, mu, GAMMA, get_time_from_snap, get_time_title, rho_to_numdensity, megayear, get_center_vec, TEMP_HOT_MIN)
 from .base import *
 from .base import _nice_scalebar_size, _check_showbar, SHOWBAR_OPTIONS
+from .base import surface_density_factor
 from ..gas.general import *
 from .get_channel import *
 
@@ -40,6 +41,15 @@ class snapshot:
         BoxSize = part['Header'].attrs['BoxSize']
         self.BoxSize = BoxSize
         self.center = get_center_vec(part)
+
+    def _sigma_factor(self, lbox, imsize):
+        """
+        Multiplier turning a painted mass channel into a surface density in
+        Msun/pc^2. See maps.base.surface_density_factor: the channel builders
+        paint particle mass, so channels[0] is mass per pixel in code units and
+        scales as 1/imsize^2 until it is divided by the pixel area.
+        """
+        return surface_density_factor(self.UnitLength, self.UnitMass, lbox, imsize)
 
     def _time_title(self, t0=0):
         if abs(self.redshift) < 1e-6:
@@ -83,6 +93,8 @@ class snapshot:
         # gas rho temp
         channels = get_channel_gas_rhotemp(self.fn,center=center,lbox=lbox,slab_width=slab_width,
                                    imsize=imsize,orientation=orientation)
+        # painted mass per pixel -> Msun/pc^2 (resolution independent)
+        channels[0] *= self._sigma_factor(lbox, imsize)
         x = channels[0][channels[0] > 0]
         vmin0, vmax0 = np.log10(np.percentile(x, 1)), np.log10(np.percentile(x, 99))
         if vmin == None:
@@ -120,7 +132,7 @@ class snapshot:
             axes[1].set_yticks([])
 
             axes[2].imshow(cbar_density, extent=[vmin, vmax, vmin, vmax], aspect=0.055)
-            axes[2].set_xlabel(r'log $\rho$ [$M_\odot$ pc$^{-2}$]', labelpad=2, fontsize=13)
+            axes[2].set_xlabel(r'log $\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$]', labelpad=2, fontsize=13)
             axes[2].set_yticks([])
         elif showbar == 'right':
             f, axes = plt.subplots(1, 3, figsize=(7.5, 5), width_ratios=[0.4, 0.05, 0.05])
@@ -137,7 +149,7 @@ class snapshot:
             axes[1].yaxis.set_label_position('right')
 
             axes[2].imshow(np.transpose(cbar_density, axes=(1, 0, 2)), extent=[vmin, vmax, vmax, vmin], aspect=18)
-            axes[2].set_ylabel(r'log $\rho$ [$M_\odot$ pc$^{-2}$]', labelpad=2)
+            axes[2].set_ylabel(r'log $\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$]', labelpad=2)
             axes[2].set_xticks([])
             axes[2].yaxis.tick_right()
             axes[2].yaxis.set_label_position('right')
@@ -196,6 +208,8 @@ class snapshot:
         # gas rho temp
         channels = get_channel_gas_rhotemp(self.fn, center=center, lbox=lbox, slab_width=slab_width,
                                    imsize=imsize, orientation=orientation)
+        # painted mass per pixel -> Msun/pc^2 (resolution independent)
+        channels[0] *= self._sigma_factor(lbox, imsize)
         x = channels[0][channels[0] > 0]
         vmin0, vmax0 = np.log10(np.percentile(x, 1)), np.log10(np.percentile(x, 99))
         if vmin == None:
@@ -301,6 +315,8 @@ class snapshot:
         # gas rho temp
         channels = get_channel_gas_rhotemp(self.fn,center=center, lbox=lbox, slab_width=slab_width,
                                    imsize=imsize, orientation=orientation)
+        # painted mass per pixel -> Msun/pc^2 (resolution independent)
+        channels[0] *= self._sigma_factor(lbox, imsize)
         x = channels[0][channels[0] > 0]
         vmin0, vmax0 = np.log10(np.percentile(x, 1)), np.log10(np.percentile(x, 99))
         if vmin == None:
@@ -580,7 +596,7 @@ class snapshot:
         """
         _check_showbar(showbar)
         BoxSize = self.BoxSize
-        if center==None:
+        if center is None:
             center = self.center
         if scalebar_size is None:
             scalebar_size = _nice_scalebar_size(lbox)
@@ -594,6 +610,8 @@ class snapshot:
         # gas rho temp
         channels = get_channel_gas_rhotemp(self.fn,center=center,lbox=lbox,slab_width=slab_width,
                                    imsize=imsize,orientation=orientation)
+        # painted mass per pixel -> Msun/pc^2 (resolution independent)
+        channels[0] *= self._sigma_factor(lbox, imsize)
         x = channels[0][channels[0]>0]
         vmin0,vmax0 = np.log10(np.percentile(x,1)),np.log10(np.percentile(x,99))
         if vmin == None:
@@ -620,7 +638,7 @@ class snapshot:
 
             axes[1].imshow(cmap_density_temperature, extent=[t_low, t_up, vmax, vmin], aspect=0.32)
             axes[1].set_xlabel(r'log $T$ [K]', labelpad=2)
-            axes[1].set_ylabel(r'$\log{\rho}$ ' + '\n' + r' [$M_\odot$ pc$^{-2}$])', labelpad=2)
+            axes[1].set_ylabel(r'$\log{\Sigma_{\rm gas}}$ ' + '\n' + r' [$M_\odot$ pc$^{-2}$])', labelpad=2)
         elif showbar=='right':
             f, axes = plt.subplots(1, 2, figsize=(7, 5), width_ratios=[0.4, 0.1])
             axes[0].imshow(img1, extent=[0, lbox, 0, lbox], origin='lower')
@@ -630,7 +648,7 @@ class snapshot:
 
             axes[1].imshow(np.transpose(cmap_density_temperature, axes=(1, 0, 2)), extent=[vmin, vmax, t_low, t_up], aspect=4.1, origin='lower')
             axes[1].set_ylabel('log (temperature [K])', labelpad=4)
-            axes[1].set_xlabel(r'log ($\rho$ [$M_\odot$ pc$^{-2}$])', labelpad=2)
+            axes[1].set_xlabel(r'log ($\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$])', labelpad=2)
             axes[1].yaxis.tick_right()
             axes[1].yaxis.set_label_position('right')
         elif showbar=='none':
@@ -693,6 +711,8 @@ class snapshot:
         # gas rho temp background
         channels = get_channel_gas_rhotemp(self.fn, center=center, lbox=lbox, slab_width=slab_width,
                                            imsize=imsize, orientation=orientation)
+        # painted mass per pixel -> Msun/pc^2 (resolution independent)
+        channels[0] *= self._sigma_factor(lbox, imsize)
         x = channels[0][channels[0] > 0]
         vmin0, vmax0 = np.log10(np.percentile(x, 1)), np.log10(np.percentile(x, 99))
         if vmin is None:
@@ -830,6 +850,8 @@ class snapshot:
             # gas rho temp background at the coarse resolution
             bg = get_channel_gas_rhotemp(self.fn, center=center, lbox=lbox, slab_width=slab_width,
                                          imsize=n_bins, orientation=orientation)
+            # painted mass per pixel -> Msun/pc^2 (resolution independent)
+            bg[0] *= self._sigma_factor(lbox, n_bins)
             x = bg[0][bg[0] > 0]
             vmin0, vmax0 = (np.log10(np.percentile(x, 1)), np.log10(np.percentile(x, 99))) if x.size else (-5, 0)
             if vmin is None:
@@ -941,6 +963,8 @@ class snapshot:
         # gas rho temp
         channels = get_channel_gas_rhotemp(self.fn, center=center, lbox=lbox, slab_width=slab_width,
                                    imsize=imsize, orientation=orientation)
+        # painted mass per pixel -> Msun/pc^2 (resolution independent)
+        channels[0] *= self._sigma_factor(lbox, imsize)
         x = channels[0][channels[0]>0]
         vmin0, vmax0 = np.log10(np.percentile(x,1)),np.log10(np.percentile(x,99))
         if vmin == None:
@@ -1043,6 +1067,8 @@ class snapshot:
         # gas rho temp
         channels = get_channel_gas_rhotemp(self.fn, center=center, lbox=lbox, slab_width=slab_width,
                                    imsize=imsize, orientation=orientation)
+        # painted mass per pixel -> Msun/pc^2 (resolution independent)
+        channels[0] *= self._sigma_factor(lbox, imsize)
         x = channels[0][channels[0] > 0]
         vmin0, vmax0 = np.log10(np.percentile(x, 1)), np.log10(np.percentile(x, 99))
         if vmin == None:
@@ -1147,6 +1173,8 @@ class snapshot:
         # gas rho temp
         channels = get_channel_gas_rhotemp(self.fn, center=center, lbox=lbox, slab_width=slab_width,
                                    imsize=imsize, orientation=orientation)
+        # painted mass per pixel -> Msun/pc^2 (resolution independent)
+        channels[0] *= self._sigma_factor(lbox, imsize)
         x = channels[0][channels[0] > 0]
         vmin0,vmax0 = np.log10(np.percentile(x, 1)), np.log10(np.percentile(x, 99))
         if vmin == None:
@@ -1185,7 +1213,7 @@ class snapshot:
 
             axes[1].imshow(cmap_density_temperature, extent=[t_low, t_up, vmax, vmin], aspect=0.32)
             axes[1].set_xlabel(r'log $T$ [K]', labelpad=2)
-            axes[1].set_ylabel(r'$\log{\rho}$ ' + '\n' + r' [$M_\odot$ pc$^{-2}$])', labelpad=2)
+            axes[1].set_ylabel(r'$\log{\Sigma_{\rm gas}}$ ' + '\n' + r' [$M_\odot$ pc$^{-2}$])', labelpad=2)
         elif showbar=='right':
             f, axes = plt.subplots(1, 2, figsize=(7, 5), width_ratios=[0.4, 0.1])
             _plot_stars(axes[0])
@@ -1196,7 +1224,7 @@ class snapshot:
             axes[1].imshow(np.transpose(cmap_density_temperature, axes=(1, 0, 2)),
                            extent=[vmin, vmax, t_low, t_up], aspect=4.1, origin='lower')
             axes[1].set_ylabel('log (temperature [K])', labelpad=4)
-            axes[1].set_xlabel(r'log ($\rho$ [$M_\odot$ pc$^{-2}$])', labelpad=2)
+            axes[1].set_xlabel(r'log ($\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$])', labelpad=2)
             axes[1].yaxis.tick_right()
             axes[1].yaxis.set_label_position('right')
         elif showbar=='none':
@@ -1256,6 +1284,8 @@ class snapshot:
         # cooling time
         channels = get_channel_coolingtime(self.fn, center=center, lbox=lbox, slab_width=slab_width,
                                    imsize=imsize, orientation=orientation, postprocessing=postprocessing,  weight=weight,)
+        # painted mass per pixel -> Msun/pc^2 (resolution independent)
+        channels[0] *= self._sigma_factor(lbox, imsize)
         x = channels[0][channels[0]>0]
         vmin0, vmax0 = np.log10(np.percentile(x,1)),np.log10(np.percentile(x,99))
         if vmin == None:
@@ -1387,6 +1417,8 @@ def overlap_jet_contour(snapshot_turb, snapshot_jet, lbox, slab_width=None, imsi
     # gas rho temp
     channels = get_channel_gas_rhotemp(snapshot_turb.fn,center=center,lbox=lbox,slab_width=slab_width,
                                imsize=imsize,orientation=orientation)
+    # painted mass per pixel -> Msun/pc^2 (resolution independent)
+    channels[0] *= snapshot_turb._sigma_factor(lbox, imsize)
     x = channels[0][channels[0] > 0]
     vmin0, vmax0 = np.log10(np.percentile(x, 1)), np.log10(np.percentile(x, 99))
     if vmin == None:
@@ -1424,7 +1456,7 @@ def overlap_jet_contour(snapshot_turb, snapshot_jet, lbox, slab_width=None, imsi
 
         axes[1].imshow(cmap_density, extent=[vmin, vmax, 0, 1], aspect=0.4)
         axes[1].set_yticks([])
-        axes[1].set_xlabel(r'log $\rho$ [$M_\odot$ pc$^{-2}$]', labelpad=2, fontsize=13)
+        axes[1].set_xlabel(r'log $\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$]', labelpad=2, fontsize=13)
         plt.tight_layout()
 
     elif showbar=='right':
@@ -1444,7 +1476,7 @@ def overlap_jet_contour(snapshot_turb, snapshot_jet, lbox, slab_width=None, imsi
 
         axes[1].imshow(np.transpose(cmap_density, axes=(1, 0, 2)), extent=[t_low, t_up, vmax, vmin], aspect=10, origin='lower')
         axes[1].set_xticks([])
-        axes[1].set_ylabel(r'log ($\rho$ [$M_\odot$ pc$^{-2}$])', labelpad=2)
+        axes[1].set_ylabel(r'log ($\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$])', labelpad=2)
         axes[1].yaxis.tick_right()
         axes[1].yaxis.set_label_position('right')
 

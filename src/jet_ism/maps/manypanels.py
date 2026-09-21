@@ -1,11 +1,15 @@
 from .. import (unit_velocity, unit_length, unit_mass, unit_time_in_megayr, PROTONMASS, BOLTZMANN, mu, GAMMA, get_time_from_snap, get_time_title, rho_to_numdensity, _make_gif, megayear, get_center_vec, TEMP_HOT_MIN, get_disk_frame)
 from .base import *
 from .base import _nice_scalebar_size, _check_showbar, SHOWBAR_OPTIONS
+from .base import surface_density_factor
 from ..gas.general import *
 from .get_channel import *
 from .onepanel import _draw_jet_contour
 
 import matplotlib.font_manager as fm
+from matplotlib.patches import Rectangle, ConnectionPatch
+from matplotlib.ticker import MaxNLocator
+from matplotlib import patheffects
 import warnings
 
 class snapshot2:
@@ -46,6 +50,26 @@ class snapshot2:
             return r'$t=$%.2f Myr' % (self.time - t0)
         else:
             return r'$z=$%.4f' % self.redshift
+
+    def _sigma_factor(self, lbox, imsize):
+        """
+        Multiplier turning a painted mass channel into a surface density in
+        Msun/pc^2. See maps.base.surface_density_factor: the channel builders
+        paint particle mass, so channels[0] is mass per pixel in code units and
+        scales as 1/imsize^2 until it is divided by the pixel area.
+        """
+        return surface_density_factor(self.UnitLength, self.UnitMass, lbox, imsize)
+
+    def _length_unit_label(self):
+        """
+        Best-guess unit string for self.UnitLength, used only for panel labels.
+        Returns 'pc', 'kpc', 'Mpc', or 'code' when it matches none of them.
+        """
+        PC_IN_CM = 3.08568e18
+        for name, cm in (('pc', PC_IN_CM), ('kpc', 1e3 * PC_IN_CM), ('Mpc', 1e6 * PC_IN_CM)):
+            if abs(self.UnitLength / cm - 1.0) < 0.1:
+                return name
+        return 'code'
 
 
     def overlap2_jet_temp(self, lbox, slab_width=None, imsize=2000, orientation='xy', show=True, center=None, cmap_jet='plasma', showbar='bottom', title='', vmin=-2, vmax=2, jmin=-5, jmax=-0, tmin=2.5, tmax=7, savefig_file=None, t0=0,
@@ -119,6 +143,8 @@ class snapshot2:
         channels = get_channel_gas_rhotemp(self.fn,center=center,lbox=lbox,slab_width=slab_width,
                                    imsize=imsize,orientation=orientation,
                                    coords_override=coords_disk)
+        # painted mass per pixel -> Msun/pc^2 (resolution independent)
+        channels[0] *= self._sigma_factor(lbox, imsize)
 
         x = channels[0][channels[0]>0]
         
@@ -181,7 +207,7 @@ class snapshot2:
             axes[2][0].imshow(cmap_density, extent=[vmin, vmax, vmin, vmax], aspect=0.055)
             axes[2][0].set_yticklabels([])
             axes[2][0].set_yticks([])
-            axes[2][0].set_xlabel(r'log $\rho$ [$M_\odot$ pc$^{-2}$]', labelpad=2, fontsize=13)
+            axes[2][0].set_xlabel(r'log $\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$]', labelpad=2, fontsize=13)
 
             gs = axes[1, 1].get_gridspec()
             for ax in axes[1:, -1]:
@@ -190,7 +216,7 @@ class snapshot2:
             axbig.imshow(cmap_density_temperature, extent=[t_low, t_up, vmax, vmin], aspect=0.4)
             axbig.set_xlim(t_low, t_up)
             axbig.set_xlabel(r'$\log T$ [K]', labelpad=2, fontsize=13)
-            axbig.set_ylabel(r'log $\rho$ ' + '\n' + r' [$M_\odot$ pc$^{-2}$]', labelpad=2, fontsize=13)
+            axbig.set_ylabel(r'log $\Sigma_{\rm gas}$ ' + '\n' + r' [$M_\odot$ pc$^{-2}$]', labelpad=2, fontsize=13)
 
         elif showbar == 'right':
             f,axes = plt.subplots(1,5, width_ratios=[0.07, 0.07, 0.3, 0.3, 0.11], figsize=(16,5))
@@ -212,11 +238,11 @@ class snapshot2:
             axes[1].imshow(np.transpose(cmap_density, axes=(1,0,2)), extent=[vmax, vmin, vmax, vmin], aspect=18)
             axes[1].set_xticklabels([])
             axes[1].set_xticks([])
-            axes[1].set_ylabel(r'log ($\rho$ [$M_\odot$ pc$^{-2}$])', labelpad=2)
+            axes[1].set_ylabel(r'log ($\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$])', labelpad=2)
 
             axes[4].imshow(np.transpose(cmap_density_temperature, axes=(1,0,2)), extent=[vmin, vmax, t_up, t_low], aspect=4.3)
             axes[4].set_ylabel('log (temperature [K])', labelpad=4)
-            axes[4].set_xlabel(r'log ($\rho$ [$M_\odot$ pc$^{-2}$])', labelpad=2)
+            axes[4].set_xlabel(r'log ($\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$])', labelpad=2)
             axes[4].yaxis.tick_right()
             axes[4].yaxis.set_label_position('right')
 
@@ -291,9 +317,13 @@ class snapshot2:
         ch_face = get_channel_gas_rhotemp(self.fn, center=center_zero, lbox=lbox,
                                            slab_width=slab_width, imsize=imsize,
                                            orientation='xy', coords_override=coords_disk)
+        # painted mass per pixel -> Msun/pc^2 (resolution independent)
+        ch_face[0] *= self._sigma_factor(lbox, imsize)
         ch_edge = get_channel_gas_rhotemp(self.fn, center=center_zero, lbox=lbox,
                                            slab_width=slab_width, imsize=imsize,
                                            orientation='xz', coords_override=coords_disk)
+        # painted mass per pixel -> Msun/pc^2 (resolution independent)
+        ch_edge[0] *= self._sigma_factor(lbox, imsize)
 
         if vmin is None or vmax is None:
             x = ch_face[0][ch_face[0] > 0]
@@ -337,7 +367,7 @@ class snapshot2:
             axbig = f.add_subplot(gs[1, :])
             axbig.imshow(np.transpose(cmap_density_temperature, axes=(1, 0, 2)),
                           extent=[vmin, vmax, t_up, t_low], aspect=0.55)
-            axbig.set_xlabel(r'$\log\,\rho$ [$M_\odot$ pc$^{-2}$]', fontsize=13)
+            axbig.set_xlabel(r'$\log\,\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$]', fontsize=13)
             axbig.set_ylabel(r'$\log\,T$ [K]', fontsize=13)
 
         elif showbar == 'right':
@@ -356,7 +386,7 @@ class snapshot2:
             axes[2].imshow(np.transpose(cmap_density_temperature, axes=(1, 0, 2)),
                             extent=[vmin, vmax, t_up, t_low], aspect=4.1)
             axes[2].set_ylabel(r'$\log\,T$ [K]', labelpad=4)
-            axes[2].set_xlabel(r'$\log\,\rho$ [$M_\odot$ pc$^{-2}$]', labelpad=2)
+            axes[2].set_xlabel(r'$\log\,\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$]', labelpad=2)
             axes[2].yaxis.tick_right()
             axes[2].yaxis.set_label_position('right')
 
@@ -442,9 +472,13 @@ class snapshot2:
         ch_face = get_channel_gas_rhotemp(self.fn, center=center_zero, lbox=lbox,
                                            slab_width=slab_width, imsize=imsize,
                                            orientation='xy', coords_override=coords_disk)
+        # painted mass per pixel -> Msun/pc^2 (resolution independent)
+        ch_face[0] *= self._sigma_factor(lbox, imsize)
         ch_edge = get_channel_gas_rhotemp(self.fn, center=center_zero, lbox=lbox,
                                            slab_width=slab_width, imsize=imsize,
                                            orientation='xz', coords_override=coords_disk)
+        # painted mass per pixel -> Msun/pc^2 (resolution independent)
+        ch_edge[0] *= self._sigma_factor(lbox, imsize)
 
         if vmin is None or vmax is None:
             x = ch_face[0][ch_face[0] > 0]
@@ -505,7 +539,7 @@ class snapshot2:
             axes[1][0].set_xlabel(r'log random', labelpad=2, fontsize=13)
             axes[1][0].set_yticks([])
             axes[1][1].imshow(cbar_density, extent=[vmin, vmax, vmin, vmax], aspect=0.18)
-            axes[1][1].set_xlabel(r'log $\rho$ [$M_\odot$ pc$^{-2}$]', labelpad=2, fontsize=13)
+            axes[1][1].set_xlabel(r'log $\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$]', labelpad=2, fontsize=13)
             axes[1][1].set_yticks([])
 
         elif showbar == 'right':
@@ -518,7 +552,7 @@ class snapshot2:
             axes[2].set_xticks([])
             axes[3].imshow(np.transpose(cbar_density, axes=(1, 0, 2)),
                             extent=[vmin, vmax, vmax, vmin], aspect=6.5)
-            axes[3].set_ylabel(r'log $\rho$ [$M_\odot$ pc$^{-2}$]', labelpad=4)
+            axes[3].set_ylabel(r'log $\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$]', labelpad=4)
             axes[3].set_xticks([])
             axes[3].yaxis.tick_right()
             axes[3].yaxis.set_label_position('right')
@@ -613,6 +647,8 @@ class snapshot2:
             bg = get_channel_gas_rhotemp(self.fn, center=center, lbox=lbox,
                                          slab_width=slab_width, imsize=n_bins,
                                          orientation=orientation)
+            # painted mass per pixel -> Msun/pc^2 (resolution independent)
+            bg[0] *= self._sigma_factor(lbox, n_bins)
             x = bg[0][bg[0] > 0]
             vmin0, vmax0 = (np.log10(np.percentile(x, 1)),
                             np.log10(np.percentile(x, 99))) if x.size else (-5, 0)
@@ -739,6 +775,363 @@ class snapshot2:
         if savefig_file is not None:
             plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
         if show == True:
+            plt.show()
+        else:
+            plt.close()
+        return f
+
+    def overlap2_zoom_temp(self, boxes=((120, 120), (60, 60), (20, 20), (6, 3)),
+                            imsize=2000, orientation='xy', showbar='bottom',
+                            show=True, savefig_file=None, t0=0,
+                            tmin=2.5, tmax=7.0, vmin=None, vmax=None, vlims=None,
+                            center=None, panel_labels=False,
+                            title='', T_max=1e5, r_max_kpc=15.0, type='gas',
+                            zoom_lines=True, zoom_color='white', zoom_lw=0.99,
+                            zoom_outline='0.25',
+                            length_unit=None, rho_label=None, figsize=None,
+                            scalebar_size=None, scalebar_label=None):
+        """
+        Row of density+temperature maps zooming progressively into the center,
+        each panel outlined in the previous one.
+
+        Every panel is painted in the *same* coordinate frame and about the same
+        center -- only the field of view shrinks -- so the sequence is a pure
+        crop with no re-centering or re-orientation between panels.
+
+        Each panel gets its own density normalization (brightness), because the
+        column density inside a 6 kpc box is far higher than inside a 120 kpc
+        box and a shared range would leave the inner panels washed out or black.
+        The temperature range (hue) is shared across the row. Consequently each
+        panel carries its own 2D colorbar: the log-T axis is common, the log-rho
+        axis is per-panel.
+
+        Parameters
+        ----------
+        boxes : sequence of (lbox, slab_width), ordered widest to narrowest.
+            A bare scalar entry is read as (lbox, lbox). slab_width=None likewise
+            falls back to lbox. Default ((120,120),(60,60),(20,20),(6,3)), in code
+            length units (kpc for TNG cutouts, pc for the idealized 2 kpc runs).
+        imsize : Npixel per panel, default 2000. Each panel is painted from a
+            separate full pass over the snapshot, so the cost scales with len(boxes).
+        orientation : 'xy' | 'yz' | 'xz' | 'face-on' | 'edge-on'.
+            The first three project the raw simulation axes about `center`.
+            'face-on'/'edge-on' rotate into the disk frame from get_disk_frame
+            (BH-centered, disk normal -> +z); that frame is computed once and
+            reused by every panel, and `center` is ignored.
+        showbar : 'bottom' (a 2D colorbar under each panel) | 'none' (maps with
+            titles and scalebars) | 'blank' (bare maps). 'right' is not supported
+            here -- a single shared bar cannot describe four density ranges.
+        tmin, tmax : shared log temperature range for the color hue.
+        vmin, vmax : log density range. None -> per-panel 1st/99th percentile of
+            the nonzero pixels (this is what makes the brightness track the zoom).
+            A scalar applies one value to every panel; a sequence of len(boxes)
+            sets them panel by panel.
+        vlims : sequence of (lo, hi) log density pairs, one per panel -- the
+            convenient way to pin the brightness so it does not drift between
+            frames of a movie or between runs being compared. Takes precedence
+            over vmin/vmax. Whatever ranges a call ends up using are always left
+            on self.zoom_vlims, so the usual recipe is to auto-scale once on a
+            reference snapshot and reuse that list::
+
+                f = ref.overlap2_zoom_temp(orientation='edge-on')
+                vl = ref.zoom_vlims          # [(lo, hi), ...], one per panel
+                for snap in series:
+                    snap.overlap2_zoom_temp(orientation='edge-on', vlims=vl)
+        center : 3-vector for the 'xy'/'yz'/'xz' projections; default self.center.
+            Ignored (with a warning) for 'face-on'/'edge-on'.
+        panel_labels : write each panel's lbox (and slab depth, when it differs)
+            in its top-left corner, default False. The scalebar already carries
+            the scale; this is for when the depth needs to be on the figure.
+        title : optional title over the first panel. The time/redshift is put over
+            the last panel.
+        T_max, r_max_kpc, type : passed to get_disk_frame for 'face-on'/'edge-on'.
+            type='stars' gives a much more aperture-stable axis than 'gas'.
+        zoom_lines : draw the two connector lines from each zoom box to the edges
+            of the next panel, default True. The box always marks the *in-plane*
+            footprint of the next panel; a change in slab_width is not visible in
+            the plane and is noted in the panel label instead.
+        zoom_color, zoom_lw : styling of the zoom box and connectors.
+        zoom_outline : color of a thin contrasting stroke drawn under the box and
+            the connectors, default '0.25'. Without it a white connector is
+            invisible where it crosses the white gap between two panels. Pass
+            None to disable.
+        length_unit : label for the panel sizes, e.g. 'kpc'. Default None ->
+            inferred from the snapshot's UnitLength_in_cm.
+        rho_label : y-axis label of the colorbars. Default None -> log Sigma_gas
+            in Msun/pc^2, which is what is actually plotted: the painted mass
+            channel is divided by the physical pixel area, so the values are
+            real surface densities and do not move when imsize changes. No
+            Hubble correction is applied (exact for the h = 1 runs; a warning
+            is issued otherwise).
+        scalebar_size, scalebar_label : scalar or per-panel sequence. Default
+            None -> a nice round ~10% of that panel's own lbox.
+
+        Returns
+        -------
+        matplotlib Figure. The log density range used for each panel is also
+        left on self.zoom_vlims as a list of (lo, hi) pairs.
+        """
+        _check_showbar(showbar)
+        if showbar == 'right':
+            raise ValueError(
+                "showbar='right' is not supported by overlap2_zoom_temp: each panel "
+                "has its own density normalization, so one shared colorbar to the "
+                "right would be wrong for three of the four panels. "
+                "Use 'bottom' (a colorbar per panel), 'none', or 'blank'."
+            )
+
+        # --- normalize boxes to [(lbox, slab_width), ...] ---
+        norm_boxes = []
+        for b in boxes:
+            if np.isscalar(b):
+                lb, sw = float(b), float(b)
+            else:
+                b = tuple(b)
+                lb = float(b[0])
+                sw = float(b[1]) if len(b) > 1 and b[1] is not None else float(b[0])
+            norm_boxes.append((lb, sw))
+        if len(norm_boxes) == 0:
+            raise ValueError("boxes must contain at least one (lbox, slab_width) entry")
+        n = len(norm_boxes)
+        if any(norm_boxes[i + 1][0] >= norm_boxes[i][0] for i in range(n - 1)):
+            warnings.warn(
+                "boxes are not strictly decreasing in lbox; the zoom boxes and "
+                "connector lines assume each panel is contained in the previous one.",
+                stacklevel=2,
+            )
+
+        def _per_panel(val, name):
+            if val is None or np.isscalar(val):
+                return [val] * n
+            val = list(val)
+            if len(val) != n:
+                raise ValueError(
+                    f"{name} must be None, a scalar, or a sequence of length {n}"
+                )
+            return val
+
+        if vlims is not None:
+            vlims = [tuple(v) for v in vlims]
+            if len(vlims) != n:
+                raise ValueError(
+                    f"vlims must have one (lo, hi) pair per panel, i.e. length "
+                    f"{n}, got {len(vlims)}"
+                )
+            if vmin is not None or vmax is not None:
+                warnings.warn("vlims overrides vmin/vmax; ignoring vmin/vmax.",
+                              stacklevel=2)
+            vmins = [v[0] for v in vlims]
+            vmaxs = [v[1] for v in vlims]
+        else:
+            vmins = _per_panel(vmin, 'vmin')
+            vmaxs = _per_panel(vmax, 'vmax')
+        sb_sizes = _per_panel(scalebar_size, 'scalebar_size')
+        sb_labels = _per_panel(scalebar_label, 'scalebar_label')
+        if rho_label is None:
+            rho_label = r'$\log\,\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$]'
+
+        # --- one fixed coordinate frame + center for the whole row ---
+        disk_views = {'face-on': 'xy', 'faceon': 'xy', 'edge-on': 'xz', 'edgeon': 'xz'}
+        if orientation in disk_views:
+            proj = disk_views[orientation]
+            if center is not None:
+                warnings.warn(
+                    f"center is ignored for orientation={orientation!r}: the disk "
+                    "frame from get_disk_frame is centered on the black hole "
+                    "(or the gas centroid when there is none).",
+                    stacklevel=2,
+                )
+            with h5py.File(self.fn, 'r') as part:
+                coords_override, _, _ = get_disk_frame(part, T_max=T_max,
+                                                       r_max_kpc=r_max_kpc, type=type)
+            center_use = np.zeros(3)
+        elif orientation in ('xy', 'yz', 'xz'):
+            proj = orientation
+            coords_override = None
+            center_use = self.center if center is None else np.asarray(center, dtype=float)
+        else:
+            raise ValueError(
+                "orientation must be one of 'xy', 'yz', 'xz', 'face-on', 'edge-on', "
+                f"got {orientation!r}"
+            )
+
+        if length_unit is None:
+            length_unit = self._length_unit_label()
+
+        with h5py.File(self.fn, 'r') as _p:
+            _H = _p['Header'].attrs
+            _hub = float(_H.get('HubbleParam', 1.0))
+            _a = 1.0 / (1.0 + float(_H.get('Redshift', 0.0)))
+        if abs(_hub - 1.0) > 1e-6 or abs(_a - 1.0) > 1e-6:
+            warnings.warn(
+                f"snapshot has HubbleParam={_hub:g}, a={_a:g}: lengths and masses "
+                "are left in code units, so the scalebar is in comoving "
+                f"{length_unit}/h and the colorbar in Msun/(pc/h)^2 with no "
+                "Hubble correction. Divide lengths and masses by h yourself (and "
+                "relabel via rho_label) if you need physical units.",
+                stacklevel=2,
+            )
+
+        # --- paint every panel in that frame ---
+        imgs, used_vlims = [], []
+        for i, (lb, sw) in enumerate(norm_boxes):
+            ch = get_channel_gas_rhotemp(self.fn, center=center_use, lbox=lb,
+                                         slab_width=sw, imsize=imsize,
+                                         orientation=proj,
+                                         coords_override=coords_override)
+            # channels[0] is mass per pixel in code units, so it scales as
+            # 1/imsize^2; divide by the pixel area for a real Msun/pc^2 column
+            # density whose limits mean the same thing at any resolution
+            sigma = ch[0] * surface_density_factor(self.UnitLength, self.UnitMass,
+                                                   lb, imsize)
+            lo, hi = vmins[i], vmaxs[i]
+            if lo is None or hi is None:
+                x = sigma[sigma > 0]
+                if x.size == 0:
+                    warnings.warn(
+                        f"panel {i} (lbox={lb:g}) has no gas with positive column "
+                        "density; falling back to a (-2, 2) log density range.",
+                        stacklevel=2,
+                    )
+                    lo0, hi0 = -2.0, 2.0   # log Msun/pc^2
+                else:
+                    lo0 = np.log10(np.percentile(x, 1))
+                    hi0 = np.log10(np.percentile(x, 99))
+                if lo is None:
+                    lo = lo0
+                if hi is None:
+                    hi = hi0
+            imgs.append(color.CoolWarm(color.NL(ch[1], range=(tmin, tmax)),
+                                       color.NL(sigma, range=(lo, hi))))
+            used_vlims.append((lo, hi))
+
+        # --- layout ---
+        if showbar == 'bottom':
+            if figsize is None:
+                figsize = (3.3 * n, 4.6)
+            f, axes = plt.subplots(2, n, height_ratios=[1.0, 0.17], figsize=figsize,
+                                   squeeze=False)
+            f.subplots_adjust(wspace=0.08, hspace=0.05)
+            map_axes = list(axes[0])
+            # the maps want to sit close together so the connectors stay short,
+            # but every colorbar carries its own rho axis and needs room for the
+            # ticks, so the bottom row is rebuilt with its own wider spacing
+            gs = axes[1, 0].get_gridspec()
+            for ax in axes[1]:
+                ax.remove()
+            gs_cbar = gs[1, :].subgridspec(1, n, wspace=0.45)
+            cbar_axes = [f.add_subplot(gs_cbar[0, i]) for i in range(n)]
+        else:
+            if figsize is None:
+                figsize = (3.3 * n, 3.7)
+            f, axes = plt.subplots(1, n, figsize=figsize, squeeze=False)
+            f.subplots_adjust(wspace=0.08)
+            map_axes = list(axes[0])
+            cbar_axes = None
+
+        for i, (lb, sw) in enumerate(norm_boxes):
+            ax = map_axes[i]
+            half = lb / 2
+            ax.imshow(imgs[i], extent=[-half, half, -half, half], origin='lower')
+            ax.set_xlim(-half, half)
+            ax.set_ylim(-half, half)
+            ax.set_xticks([])
+            ax.set_yticks([])
+            if showbar == 'blank':
+                continue
+
+            if panel_labels:
+                label = f'{lb:g} {length_unit}'
+                if sw != lb:
+                    label += f', depth {sw:g}'
+                ax.text(0.05, 0.93, label, color='white', fontsize=12,
+                        weight='bold', transform=ax.transAxes)
+            sb_size = sb_sizes[i] if sb_sizes[i] is not None else _nice_scalebar_size(lb)
+            sb_label = (sb_labels[i] if sb_labels[i] is not None
+                        else f'{sb_size:g} {length_unit}')
+            add_scalebar(ax, lb, size=sb_size, label=sb_label)
+            if i == 0 and title:
+                ax.set_title(title, fontsize=15, loc='left')
+            if i == n - 1:
+                ax.set_title(self._time_title(t0), fontsize=15, loc='right')
+
+        # --- zoom boxes + connectors ---
+        if showbar != 'blank':
+            # a white line vanishes over the white gap between two panels, so both
+            # the box and the connectors are stroked with a contrasting outline
+            pe = ([patheffects.withStroke(linewidth=zoom_lw + 1.6,
+                                          foreground=zoom_outline)]
+                  if zoom_outline is not None else None)
+            for i in range(n - 1):
+                half_next = norm_boxes[i + 1][0] / 2
+                ax_a, ax_b = map_axes[i], map_axes[i + 1]
+                ax_a.add_patch(Rectangle((-half_next, -half_next),
+                                         2 * half_next, 2 * half_next,
+                                         fill=False, edgecolor=zoom_color,
+                                         lw=zoom_lw, zorder=10, path_effects=pe))
+                if not zoom_lines:
+                    continue
+                # right edge of the zoom box -> matching corner of the next frame.
+                # The connector belongs to the LEFT axes, not the figure: a figure
+                # artist paints after every axes, so it would cut through both the
+                # box outline and the next panel whatever zorder it carried. Owned
+                # by ax_a it draws above ax_a's image (zorder 0) and above its
+                # spines (2.5), so the line runs unbroken out through the frame,
+                # but under the box (zorder 10); and because ax_a is drawn before
+                # ax_b, the next panel and its spine cover it where they meet.
+                for sgn in (1, -1):
+                    con = ConnectionPatch(
+                        xyA=(half_next, sgn * half_next), coordsA=ax_a.transData,
+                        xyB=(-half_next, sgn * half_next), coordsB=ax_b.transData,
+                        color=zoom_color, lw=zoom_lw, zorder=3, path_effects=pe)
+                    ax_a.add_artist(con)
+
+        # --- one 2D colorbar per panel: shared log T, per-panel log rho ---
+        if cbar_axes is not None:
+            temperature_array = 10 ** np.linspace(tmin, tmax, 100)
+            for i, (lo, hi) in enumerate(used_vlims):
+                cax = cbar_axes[i]
+                density_array = 10 ** np.linspace(lo, hi, 100)
+                Density_cmap, Temperature_cmap = np.meshgrid(density_array,
+                                                             temperature_array,
+                                                             indexing='ij')
+                cmap_density_temperature = color.CoolWarm(
+                    color.NL(Temperature_cmap, range=(tmin, tmax)),
+                    color.NL(Density_cmap, range=(lo, hi)))
+                # axis 0 of the meshgrid is rho and axis 1 is T, which imshow
+                # reads as (rows=y, cols=x): T horizontal, rho vertical.
+                cax.imshow(cmap_density_temperature,
+                           extent=[tmin, tmax, lo, hi], aspect='auto',
+                           origin='lower')
+                cax.set_xlabel(r'$\log\,T$ [K]', fontsize=10)
+                cax.tick_params(labelsize=8)
+                # the bar is short, so cap the rho ticks rather than let them crowd
+                cax.yaxis.set_major_locator(MaxNLocator(3))
+                # same quantity on every bar, only the range differs, so one
+                # label on the left and per-panel ticks on each
+                if i == 0:
+                    cax.set_ylabel(rho_label, fontsize=10)
+
+        if cbar_axes is not None:
+            # The gridspec spreads the bottom row between the same outer margins
+            # as the maps, which left-aligns the first colorbar and right-aligns
+            # the last instead of centring them. Draw once so the maps' aspect
+            # has been applied, then recentre each bar under its own panel,
+            # keeping the width the gridspec gave it.
+            f.canvas.draw()
+            for cax, map_ax in zip(cbar_axes, map_axes):
+                mp = map_ax.get_position()
+                cp = cax.get_position()
+                cax.set_position([mp.x0 + 0.5 * (mp.width - cp.width), cp.y0,
+                                  cp.width, cp.height])
+
+        # left on the instance so an auto-scaled reference frame can be reused
+        # verbatim via vlims= for the rest of a movie or comparison set
+        self.zoom_vlims = used_vlims
+
+        if savefig_file is not None:
+            plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
+        if show:
             plt.show()
         else:
             plt.close()

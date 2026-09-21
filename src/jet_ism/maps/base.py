@@ -230,6 +230,33 @@ def pos2device(ppos, lbox, slab_width, imsize, orientation):
     return posdev
 
 
+PC_IN_CM = 3.085678e18
+MSUN_IN_G = 1.989e33
+
+
+def surface_density_factor(unit_length_cm, unit_mass_g, lbox, imsize):
+    """
+    Factor converting a painted mass channel to a surface density in Msun/pc^2.
+
+    The channel builders (`get_channel_gas_rhotemp` and friends) paint particle
+    *mass* onto the grid, so channels[0] is mass per pixel in code mass units --
+    it sums to the mass in the slab and therefore scales as 1/imsize^2. Dividing
+    by the physical pixel area removes that dependence and gives a real column
+    density that can be compared between panels, between figures painted at
+    different imsize, and against published values.
+
+        sigma_Msun_pc2 = channels[0] * surface_density_factor(...)
+
+    `lbox` is in code length units, matching the channel builders. No Hubble or
+    scale-factor correction is applied: lengths stay on the same footing as the
+    scalebar, which is exact for the non-cosmological runs (h = 1, a = 1). For a
+    snapshot with h != 1 the result is per comoving (pc/h)^2, so callers should
+    say so or correct both lengths and masses themselves.
+    """
+    pix_pc = (lbox * unit_length_cm / PC_IN_CM) / imsize
+    return (unit_mass_g / MSUN_IN_G) / pix_pc ** 2
+
+
 SHOWBAR_OPTIONS = ('bottom', 'right', 'none', 'blank')
 
 
