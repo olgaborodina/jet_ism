@@ -355,6 +355,10 @@ def _coarse_v_los_moments(file, center, lbox, slab_width=None,
     coarse-grid binning of slab gas. Output arrays are already transposed to
     the imshow convention (row=y, col=x with origin='lower'); empty bins
     (sum_w==0) have mean_v=sigma=0.
+
+    For orientation='yz' the rows are additionally flipped so that these maps
+    share the row direction of the SPH-painted channels; see the note at the
+    end of this function.
     """
     if slab_width is None:
         slab_width = lbox
@@ -416,7 +420,22 @@ def _coarse_v_los_moments(file, center, lbox, slab_width=None,
     sigma2[sigma2 < 0] = 0
     sigma = np.sqrt(sigma2)
 
-    return n_bins, sum_w.T, mean_v.T, sigma.T
+    sum_w, mean_v, sigma = sum_w.T, mean_v.T, sigma.T
+
+    # Match the row direction of the SPH-painted channels. Those go through
+    # pos2device, whose paint axis 0 is the camera "side" vector; for 'yz'
+    # camera.lookat((slab_width,0,0),(0,0,0),(0,1,0)) gives
+    #     side = dir x up = (-1,0,0) x (0,1,0) = (0,0,-1) = -z,
+    # so painted 'yz' maps run rows along -z (z downward), whereas the
+    # histogram binning above runs them along +z. Without this flip any
+    # painted overlay on a coarse 'yz' map (jet contour, rhotemp background)
+    # comes out mirrored vertically. 'xy' and 'xz' already agree.
+    if orientation == 'yz':
+        sum_w = sum_w[::-1, :]
+        mean_v = mean_v[::-1, :]
+        sigma = sigma[::-1, :]
+
+    return n_bins, sum_w, mean_v, sigma
 
 
 def get_channel_sigma_velocity_coarse(file, center, lbox, slab_width=None,
@@ -525,7 +544,8 @@ def get_channel_sfr(file, center, lbox, slab_width=None, sfrcolumn=-1,
 
 
 def get_channel_random(file, mask_random, center, lbox, slab_width=None,
-                           imsize=2000, smlfac=1.0, orientation='xy', weight='mass'):
+                           imsize=2000, smlfac=1.0, orientation='xy', weight='mass',
+                           coords_override=None):
     """
     Get channels of a random mask
     Input: file (filename, including directory)
@@ -538,13 +558,17 @@ def get_channel_random(file, mask_random, center, lbox, slab_width=None,
            smlfac (float, smoothing length factor, default is 1.0)
            orientation (string, projection of 'xy','yz','xz', default is 'xy')
            weight (string, 'mass' or 'sfr', default is 'sfr', whether to return mass weighted jet tracer or just jet tracer)
+           coords_override ((N,3) array, optional): pre-rotated PartType0 coords used
+               for the slab/projection cut instead of the raw Coordinates field.
+               Pass disk-aligned coords for face-on/edge-on views.
     Output: channels (2, imsize, imsize), channels[0]: column density, channels[1]: weighted sfr
     """
     if slab_width is None:
         slab_width = lbox
     
     part = h5py.File(file,'r')['PartType0']
-    mask, gaspos= cut(part, center, lbox, slab_width, orientation)
+    mask, gaspos= cut(part, center, lbox, slab_width, orientation,
+                      coords_override=coords_override)
     
     gasm = part['Masses'][:][mask]
     gasvol = gasm / part['Density'][:][mask]

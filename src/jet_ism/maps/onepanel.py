@@ -523,7 +523,7 @@ class snapshot:
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(cbar_p, extent=[fmin, fmax, fmin, fmax], aspect=0.055, origin='lower')
-            axes[1].set_xlabel(r'thermal / ram pressure ', labelpad=2)
+            axes[1].set_xlabel(r'log (thermal / ram pressure) ', labelpad=2)
             axes[1].set_yticks([])
         elif showbar == 'right':
             f, axes = plt.subplots(1, 2, figsize=(7, 5), width_ratios=[0.4, 0.1])
@@ -534,7 +534,7 @@ class snapshot:
 
             axes[1].imshow(np.transpose(cbar_p, axes=(1, 0, 2)),
                            extent=[fmin, fmax, fmin, fmax], aspect='auto', origin='lower')
-            axes[1].set_ylabel(r'thermal / ram pressure', labelpad=4)
+            axes[1].set_ylabel(r'log (thermal / ram pressure)', labelpad=4)
             axes[1].set_xticks([])
             axes[1].yaxis.tick_right()
             axes[1].yaxis.set_label_position('right')
@@ -1348,7 +1348,14 @@ def _draw_jet_contour(ax, snapshot_jet, lbox, slab_width=None, orientation='xy',
                                           slab_width=slab_width, imsize=imsize,
                                           jetcolumn=-1, orientation=orientation,
                                           weight=weight)
-    ax.contour(channels_jet[1], extent=[0, lbox, 0, lbox], levels=levels,
+    # Pass explicit pixel centers rather than extent=. ax.contour with
+    # extent= and the default origin=None puts channels_jet[0,0] at (0,0) and
+    # [-1,-1] at (lbox,lbox), while imshow(extent=[0,lbox,0,lbox]) reads the
+    # extent as outer pixel boundaries, i.e. centers at (i+0.5)*lbox/imsize.
+    # The two grids then differ by up to half a cell, which is visible when
+    # imsize is the coarse n_bins.
+    cen = (np.arange(imsize) + 0.5) * lbox / imsize
+    ax.contour(cen, cen, channels_jet[1], levels=levels,
                colors=contour_color, linewidths=linewidths)
 
 

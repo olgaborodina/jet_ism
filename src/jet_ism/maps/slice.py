@@ -6,11 +6,14 @@ import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib import font_manager as fm
 from mpl_toolkits.axes_grid1.anchored_artists import AnchoredSizeBar
+from matplotlib.collections import LineCollection, PolyCollection
+from matplotlib import colors as mpl_colors
+from collections import namedtuple
 
 from gaepsi2 import color
-from .base import _check_showbar, _nice_scalebar_size, add_scalebar, jetmap, shockmap, velmap, overlay
+from .base import _check_showbar, _nice_scalebar_size, add_scalebar, cut, jetmap, shockmap, velmap, overlay
 from ..gas.general import get_temp, calculate_thermal_pressure
-from scipy.spatial import cKDTree
+from scipy.spatial import cKDTree, Voronoi
 
 
 
@@ -585,3 +588,512 @@ class slice_snapshot:
         else:
             plt.close()
         return f
+
+    def slice_voronoi(self, lbox, slab_width=None, z_offset=0, orientation='xy',
+                      method='projected', imsize=800, showbar='bottom', show=True,
+                      savefig_file=None, t0=0, color_by=None, vmin=None, vmax=None,
+                      log=None, cmap='viridis', line_color='black', line_width=0.5,
+                      line_alpha=0.6, show_points=False, point_size=1.0, pad=0.1,
+                      center=None, scalebar_size=None, scalebar_label=None,
+                      scalebar_color=None):
+        """
+        Draw the Voronoi mesh structure in a slice plane.
+
+        Two ways of getting the cells, selected by `method`:
+
+        'projected' (default)
+            scipy.spatial.Voronoi on the in-plane coordinates of the gas cells
+            in a slab of depth `slab_width`. Edges are analytic and crisp. This
+            is the classic mesh figure, but it is the tessellation of the
+            *projected* generators, so it is only ever an approximation to a
+            real cross-section; see get_voronoi_cells for how the error trades
+            off against `slab_width`.
+
+        'exact'
+            Nearest-generator lookup in 3D on an `imsize` x `imsize` pixel grid,
+            which reproduces the true intersection of the mesh with the plane
+            regardless of how the cells are stacked in depth. Boundaries
+            follow the sampling grid, so they are a staircase at the pixel
+            scale, but they are drawn as line segments and so keep the width
+            `line_width` asks for however fine the grid is. Costs one KDTree
+            query per pixel.
+
+        Parameters
+        ----------
+        lbox: box length
+        slab_width: slab depth for method='projected'; default None uses the
+            median cell size over the crop, which is the best compromise
+        z_offset: offset of the plane along the perpendicular axis, default 0
+        orientation: 'xy', 'yz' or 'xz'
+        method: 'projected' or 'exact'
+        imsize: pixels per side for method='exact', default 800. Sets how
+            finely small cells are resolved, at a cost going as imsize^2; it
+            does not control how sharp the edges look. It also shifts the cell
+            count in the title, which counts cells owning at least one pixel;
+            see get_voronoi_grid for why that is a sampling number.
+        showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
+        show: whether to show the plot, boolean, default True
+        savefig_file: filename to save the figure, default None (not saving)
+        t0: time offset for the title in Myr, default 0
+        color_by: fill the cells with a field. None (default) leaves them empty
+            and draws edges only, as in the plain mesh figure. Otherwise one of
+            'numdensity', 'density', 'temperature', 'pressure', 'mass',
+            'volume', 'cellsize', or a per-cell array over PartType0.
+        vmin, vmax: color range in the plotted units; default 1 / 99 percentiles
+            over the cells actually shown
+        log: log-scale the fill; default None picks it from the field
+        cmap: matplotlib colormap for the fill, default 'viridis'
+        line_color, line_width, line_alpha: mesh edge styling
+        show_points: also scatter the generators, default False
+        point_size: marker size for the generators, default 1.0
+        pad: for method='projected', fraction of lbox of extra generators taken
+            beyond the crop so the outermost cells close properly, default 0.1
+        center: center of the box, default None (self.center)
+        scalebar_color: default None, which follows line_color so the bar stays
+            visible on both the empty mesh and a filled one
+
+        Returns the figure. The underlying structure is available on its own
+        from get_voronoi_cells / get_voronoi_grid if you want the cells rather
+        than the picture.
+        """
+        _check_showbar(showbar)
+        if method not in ('projected', 'exact'):
+            raise ValueError(f"method must be 'projected' or 'exact', got {method!r}")
+        if center is None:
+            center = self.center
+        else:
+            center = np.asarray(center, dtype=float)
+        if scalebar_size is None:
+            scalebar_size = _nice_scalebar_size(lbox)
+        if scalebar_label is None:
+            scalebar_label = f'{scalebar_size:g}'
+        if scalebar_color is None:
+            scalebar_color = line_color
+
+        values, label, auto_log = _voronoi_field(self.fn, color_by)
+        if log is None:
+            log = auto_log
+
+        if showbar == 'bottom':
+            f, ax = plt.subplots(1, 1, figsize=(5.2, 5 / 0.7))
+        elif showbar == 'right':
+            f, ax = plt.subplots(1, 1, figsize=(7, 5))
+        else:
+            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+
+        if method == 'projected':
+            vs = get_voronoi_cells(self.fn, center, lbox, slab_width=slab_width,
+                                   orientation=orientation, z_offset=z_offset,
+                                   pad=pad)
+            mappable = None
+            if values is not None:
+                polys, keep = _voronoi_polygons(vs.vor)
+                cell_vals = values[vs.mask][keep]
+                norm = _voronoi_norm(cell_vals, vmin, vmax, log)
+                pc = PolyCollection(polys, array=cell_vals, cmap=cmap, norm=norm,
+                                    edgecolors='none')
+                ax.add_collection(pc)
+                mappable = pc
+            ax.add_collection(LineCollection(
+                _voronoi_ridge_segments(vs.vor, lbox), colors=line_color,
+                linewidths=line_width, alpha=line_alpha))
+            if show_points:
+                ax.scatter(vs.points[:, 0], vs.points[:, 1], s=point_size,
+                           c=line_color, linewidths=0)
+            inside = ((vs.points >= 0) & (vs.points <= lbox)).all(axis=1)
+            count = f'{int(inside.sum())} generators'
+        else:
+            vg = get_voronoi_grid(self.fn, center, lbox, orientation=orientation,
+                                  z_offset=z_offset, imsize=imsize)
+            mappable = None
+            if values is not None:
+                grid = values[vg.gen]
+                norm = _voronoi_norm(grid, vmin, vmax, log)
+                # 'antialiased' is nearest-neighbour while the grid is being
+                # magnified and a proper filter once it is being minified, so a
+                # large imsize degrades gracefully instead of aliasing
+                mappable = ax.imshow(grid, extent=[0, lbox, 0, lbox], origin='lower',
+                                     cmap=cmap, norm=norm, interpolation='antialiased')
+            ax.add_collection(LineCollection(
+                _voronoi_grid_segments(vg.gen, lbox), colors=line_color,
+                linewidths=line_width, alpha=line_alpha))
+            # cells owning at least one pixel center; slivers thinner than the
+            # pixel spacing are not counted, so this rises with imsize
+            count = f'{len(np.unique(vg.gen))} cells sampled'
+
+        ax.set_xlim(0, lbox)
+        ax.set_ylim(0, lbox)
+        ax.set_aspect('equal')
+
+        if showbar != 'blank':
+            ax.set_title(self._time_title(t0) + f'  ({count})', fontsize=14)
+            add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label,
+                         color=scalebar_color)
+        ax.set_xticks([]); ax.set_yticks([])
+
+        if mappable is not None and showbar in ('bottom', 'right'):
+            if showbar == 'bottom':
+                cb = f.colorbar(mappable, ax=ax, orientation='horizontal',
+                                fraction=0.06, pad=0.03)
+                cb.set_label(label, labelpad=2)
+            else:
+                cb = f.colorbar(mappable, ax=ax, orientation='vertical',
+                                fraction=0.05, pad=0.03)
+                cb.set_label(label, labelpad=4)
+
+        if savefig_file is not None:
+            plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
+        if show:
+            plt.show()
+        else:
+            plt.close()
+        return f
+
+
+# ---------------------------------------------------------------------------
+# Voronoi mesh structure
+# ---------------------------------------------------------------------------
+
+AXIS_MAP = {'xy': (0, 1), 'xz': (0, 2), 'yz': (1, 2)}
+
+VoronoiSlice = namedtuple(
+    'VoronoiSlice',
+    ['vor', 'points', 'mask', 'lbox', 'orientation', 'axes', 'perp', 'origin'])
+
+VoronoiGrid = namedtuple(
+    'VoronoiGrid',
+    ['gen', 'edges', 'imsize', 'lbox', 'orientation', 'axes', 'perp', 'origin'])
+
+
+def _slice_geometry(orientation, center, lbox, z_offset):
+    """In-plane axis indices, perpendicular axis, and the shifted slab center."""
+    if orientation not in AXIS_MAP:
+        raise ValueError(f"orientation must be one of {tuple(AXIS_MAP)}, got {orientation!r}")
+    axes = AXIS_MAP[orientation]
+    perp = 3 - axes[0] - axes[1]
+    c = np.asarray(center, dtype=float).copy()
+    c[perp] += z_offset
+    origin = np.array([c[axes[0]] - 0.5 * lbox, c[axes[1]] - 0.5 * lbox])
+    return axes, perp, c, origin
+
+
+def get_voronoi_cells(file, center, lbox, slab_width=None, orientation='xy',
+                      z_offset=0.0, pad=0.1, coords_override=None):
+    """
+    Build the 2D Voronoi tessellation of the gas generators inside a slab.
+
+    Gas cells within `slab_width` of the slice plane are selected, their two
+    in-plane coordinates are taken as generator points, and scipy.spatial.Voronoi
+    is run on them. Points are shifted so the crop spans [0, lbox] x [0, lbox],
+    matching the `extent` used by the slice_* / overlap_* maps, so the result
+    can be drawn straight on top of one.
+
+    IMPORTANT — what this is and is not
+    -----------------------------------
+    This is the Voronoi diagram of the *projected* generators, not the
+    cross-section of AREPO's 3D Voronoi mesh. Generators at different depths are
+    projected on top of one another, so for a thick slab the result is a
+    plausible-looking tessellation that no cell in the simulation actually has.
+
+    No choice of slab_width makes it exact. Measured on a 2 kpc turbulent box
+    (median cell 6 pc, 400 pc crop), against the 2435 cells the plane really
+    crosses:
+
+        slab_width     generators   of the plane's cells   that are on the plane
+        0.2 x cell            264          11 %                    100 %
+        1.0 x cell           1390          54 %                     95 %
+        3.0 x cell           4181          94 %                     55 %
+
+    so roughly one local cell size is the best compromise, and is what the
+    default computes: thinner and you only catch the cells whose generator
+    happens to fall in the slab, thicker and most of what you draw is not on
+    the plane at all. Use get_voronoi_grid when you need the true cross-section.
+
+    Input: file (filename, including directory)
+           center (3-vector, center of the box)
+           lbox (float, box length, same units as Coordinates)
+           slab_width (float, slab depth; default None estimates the median
+                       cell size over the crop, per the table above)
+           orientation (string, 'xy', 'yz' or 'xz', default 'xy')
+           z_offset (float, offset of the slab center along the perpendicular
+                     axis, default 0)
+           pad (float, fraction of lbox of extra generators taken beyond the
+                crop on every side, default 0.1. Voronoi cells on the hull of
+                the generator set are unbounded and cannot be filled, so
+                without a margin the outermost cells of the crop come out
+                empty; the padding pushes that ragged edge outside the plotted
+                area. Set 0 to select exactly the crop.)
+           coords_override ((N,3) array used instead of PartType0/Coordinates,
+                            e.g. disk-aligned coords; default None)
+    Output: VoronoiSlice namedtuple with fields
+            vor         scipy.spatial.Voronoi built on `points`
+            points      (N,2) generator coords, the crop spanning [0, lbox];
+                        padded generators lie outside that range
+            mask        boolean mask into PartType0 selecting the slab cells,
+                        so any per-cell field lines up as field[vs.mask]
+            lbox, orientation, axes, perp
+            origin      (2,) absolute coords of the crop's lower-left corner
+
+    Note: `points[:, 0]` is the first named axis and `points[:, 1]` the second
+    ('yz' -> y horizontal, z vertical, both increasing), which is the convention
+    the other slice_* maps use. The gaepsi2-painted overlap_* maps run 'yz' rows
+    along -z instead, so do not mix the two for that orientation.
+    """
+    axes, perp, c, origin = _slice_geometry(orientation, center, lbox, z_offset)
+
+    part = h5py.File(file, 'r')['PartType0']
+    crop = lbox * (1 + 2 * pad)
+
+    if slab_width is None:
+        # median cell size over the whole column through the crop
+        column, _ = cut(part, c, crop, lbox, orientation,
+                        coords_override=coords_override)
+        if not column.any():
+            raise ValueError("no gas cells in the crop; check center and lbox")
+        vol = part['Masses'][:][column] / part['Density'][:][column]
+        slab_width = float(np.median(vol) ** (1.0 / 3.0))
+
+    mask, ppos = cut(part, c, crop, slab_width, orientation,
+                     coords_override=coords_override)
+
+    points = np.column_stack([ppos[:, axes[0]], ppos[:, axes[1]]]) + 0.5 * lbox
+    if len(points) < 4:
+        raise ValueError(
+            f"only {len(points)} gas cells in the slab (slab_width={slab_width:g}); "
+            f"widen lbox or slab_width")
+
+    return VoronoiSlice(vor=Voronoi(points), points=points, mask=mask, lbox=lbox,
+                        orientation=orientation, axes=axes, perp=perp, origin=origin)
+
+
+def get_voronoi_grid(file, center, lbox, orientation='xy', z_offset=0.0,
+                     imsize=800, coords_override=None):
+    """
+    True cross-section of the 3D Voronoi mesh at the slice plane.
+
+    Each pixel center on the plane is assigned the gas cell whose generator is
+    nearest in 3D — which is the definition of a Voronoi cell, so the resulting
+    tiling is the exact intersection of AREPO's mesh with the plane, sampled at
+    the pixel resolution. Cell boundaries are the pixels where that assignment
+    changes. Unlike get_voronoi_cells this involves no projection, so it stays
+    correct however thick the region is.
+
+    Choosing imsize
+    ---------------
+    imsize only sets how finely the plane is sampled, at one KDTree query per
+    pixel, so the work grows as imsize^2. Note that a cell appears in `gen` only
+    if it owns at least one pixel *center*: where the plane clips a thin sliver
+    off a cell, that sliver can fall between sample points and be nearest to
+    none of them. So the number of distinct entries in `gen` is a property of
+    the sampling, not of the geometry, and it keeps creeping up as imsize grows
+    — a plane through a Voronoi tessellation clips arbitrarily thin slivers, so
+    it never converges. What converges, and fast, is the *area*. On the 2 kpc
+    box, 400 pc crop, against an imsize=3200 reference:
+
+        imsize   distinct owners   cells missed   their share of the plane
+           200              2328            198            0.13 %
+           400              2435             92            0.02 %
+           800              2481             45            0.00 %
+          1600              2505             23            0.00 %
+          3200              2526              —                —
+
+    The missed cells are always the ones whose cross-section is around a pixel
+    or below (median area 0.61, 0.19, 0.047, 0.031 in those four rows, against
+    pixel areas of 4.0, 1.0, 0.25, 0.062), while a typical cell covers ~40
+    pixels. Nothing visible is lost even at imsize=200. Raise imsize to resolve
+    genuinely small cells, not to sharpen the drawing — slice_voronoi draws the
+    boundaries as line segments at a width you set in points, so they stay crisp
+    at any imsize.
+
+    The KDTree is built on every gas cell in the file (as slice_sigma_velocity
+    does), because the generator nearest to a pixel may lie outside the crop.
+
+    Input: file (filename, including directory)
+           center (3-vector, center of the box)
+           lbox (float, box length, same units as Coordinates)
+           orientation (string, 'xy', 'yz' or 'xz', default 'xy')
+           z_offset (float, offset of the plane along the perpendicular axis)
+           imsize (int, pixels per side, default 800; see "Choosing imsize")
+           coords_override ((N,3) array used instead of PartType0/Coordinates)
+    Output: VoronoiGrid namedtuple with fields
+            gen         (imsize, imsize) int index of the owning cell, indexed
+                        into the full PartType0 arrays, so any per-cell field
+                        becomes an image as field[vg.gen]. Cells thinner than
+                        the pixel spacing may be absent; see "Choosing imsize"
+            edges       (imsize, imsize) bool, True on a cell boundary
+            imsize, lbox, orientation, axes, perp, origin
+
+    Row/column convention matches get_voronoi_cells: gen[row, col] has col along
+    the first named axis and row along the second, both increasing, so it draws
+    with imshow(..., extent=[0, lbox, 0, lbox], origin='lower').
+    """
+    axes, perp, c, origin = _slice_geometry(orientation, center, lbox, z_offset)
+
+    part = h5py.File(file, 'r')['PartType0']
+    if coords_override is None:
+        pos = part['Coordinates'][:]
+    else:
+        pos = np.asarray(coords_override, dtype=float)
+
+    pix = (np.arange(imsize) + 0.5) * lbox / imsize
+    XX, YY = np.meshgrid(origin[0] + pix, origin[1] + pix, indexing='xy')
+    qpts = np.empty((imsize * imsize, 3))
+    qpts[:, axes[0]] = XX.ravel()
+    qpts[:, axes[1]] = YY.ravel()
+    qpts[:, perp] = c[perp]
+
+    _, idx = cKDTree(pos).query(qpts, k=1)
+    gen = idx.reshape(imsize, imsize)
+
+    edges = np.zeros(gen.shape, dtype=bool)
+    edges[1:, :] |= gen[1:, :] != gen[:-1, :]
+    edges[:, 1:] |= gen[:, 1:] != gen[:, :-1]
+
+    return VoronoiGrid(gen=gen, edges=edges, imsize=imsize, lbox=lbox,
+                       orientation=orientation, axes=axes, perp=perp, origin=origin)
+
+
+_VORONOI_FIELDS = {
+    'numdensity':  (r'$n$ [cm$^{-3}$]',        True),
+    'density':     (r'$\rho$ [code units]',    True),
+    'temperature': (r'$T$ [K]',                True),
+    'pressure':    (r'$P$ [erg cm$^{-3}$]',    True),
+    'mass':        (r'$m_{\rm cell}$ [code units]', True),
+    'volume':      (r'$V_{\rm cell}$ [code units]', True),
+    'cellsize':    (r'$V_{\rm cell}^{1/3}$',   True),
+}
+
+
+def _voronoi_field(file, color_by):
+    """
+    Resolve `color_by` to (per-cell values over all of PartType0, label, log).
+    Accepts a name from _VORONOI_FIELDS, or a raw (N,) array, in which case the
+    label is generic and the scale is linear.
+    """
+    if color_by is None:
+        return None, None, False
+    if not isinstance(color_by, str):
+        return np.asarray(color_by), '', False
+    if color_by not in _VORONOI_FIELDS:
+        raise ValueError(
+            f"color_by must be None, an array, or one of {tuple(_VORONOI_FIELDS)}, "
+            f"got {color_by!r}")
+    label, log = _VORONOI_FIELDS[color_by]
+
+    snap = h5py.File(file, 'r')
+    dens = snap['PartType0/Density'][:]
+    if color_by == 'density':
+        vals = dens
+    elif color_by == 'numdensity':
+        # fixed fully-ionized mu, as everywhere else in the library; this is
+        # ~0.33 dex above the true n_H for neutral gas
+        vals = dens * units_from_header(snap).rho_to_numdensity
+    elif color_by == 'temperature':
+        vals = get_temp(snap)
+    elif color_by == 'pressure':
+        vals = calculate_thermal_pressure(snap)
+    elif color_by == 'mass':
+        vals = snap['PartType0/Masses'][:]
+    else:
+        vol = snap['PartType0/Masses'][:] / dens
+        vals = vol if color_by == 'volume' else vol ** (1.0 / 3.0)
+    return vals, label, log
+
+
+def _voronoi_ridge_segments(vor, lbox):
+    """
+    Line segments for every Voronoi ridge, with the semi-infinite ones extended
+    well past the crop so they still close the outer cells. Same construction as
+    scipy's voronoi_plot_2d; the segments are returned rather than drawn so the
+    caller controls the artist.
+    """
+    segments = []
+    center_pt = vor.points.mean(axis=0)
+    for pointidx, simplex in zip(vor.ridge_points, np.asarray(vor.ridge_vertices)):
+        if np.all(simplex >= 0):
+            segments.append(vor.vertices[simplex])
+            continue
+        i = simplex[simplex >= 0][0]
+        t = vor.points[pointidx[1]] - vor.points[pointidx[0]]
+        t /= np.linalg.norm(t)
+        n = np.array([-t[1], t[0]])
+        midpoint = vor.points[pointidx].mean(axis=0)
+        direction = np.sign(np.dot(midpoint - center_pt, n)) * n
+        segments.append([vor.vertices[i], vor.vertices[i] + direction * 2 * lbox])
+    return segments
+
+
+def _bool_runs(M):
+    """(row, start, stop) of every maximal run of True along axis 1 of M."""
+    P = np.zeros((M.shape[0], M.shape[1] + 2), dtype=np.int8)
+    P[:, 1:-1] = M
+    d = np.diff(P, axis=1)
+    starts = np.argwhere(d == 1)
+    stops = np.argwhere(d == -1)
+    return starts[:, 0], starts[:, 1], stops[:, 1]
+
+
+def _voronoi_grid_segments(gen, lbox):
+    """
+    Cell boundaries of a nearest-generator grid as line segments in [0, lbox].
+
+    A boundary sits on the pixel edge between two samples that belong to
+    different cells, so the outline is a staircase at the sampling scale.
+    Collinear runs are merged, which keeps the segment count near the number of
+    boundary *edges* rather than boundary *pixels* — roughly a quarter as many,
+    and it renders far faster.
+
+    Drawing these instead of a one-pixel-wide raster mask is what keeps the mesh
+    lines a fixed width in points: a rasterized edge is one array pixel wide, so
+    it thins as imsize grows and falls apart once it drops below one pixel of
+    the output image.
+    """
+    n = gen.shape[0]
+    h = lbox / n
+    segments = []
+
+    # boundaries between vertically adjacent samples -> horizontal segments
+    rows, j0, j1 = _bool_runs(gen[1:, :] != gen[:-1, :])
+    y = (rows + 1) * h
+    segments.append(np.stack([np.column_stack([j0 * h, y]),
+                              np.column_stack([j1 * h, y])], axis=1))
+
+    # boundaries between horizontally adjacent samples -> vertical segments
+    cols, i0, i1 = _bool_runs((gen[:, 1:] != gen[:, :-1]).T)
+    x = (cols + 1) * h
+    segments.append(np.stack([np.column_stack([x, i0 * h]),
+                              np.column_stack([x, i1 * h])], axis=1))
+
+    return np.concatenate(segments) if segments else np.empty((0, 2, 2))
+
+
+def _voronoi_polygons(vor):
+    """(polygons, point_index) for the Voronoi cells that are closed."""
+    polys, keep = [], []
+    for ip, ir in enumerate(vor.point_region):
+        region = vor.regions[ir]
+        if not region or -1 in region:
+            continue          # cell open at the hull; nothing sensible to fill
+        polys.append(vor.vertices[region])
+        keep.append(ip)
+    return polys, np.array(keep, dtype=int)
+
+
+def _voronoi_norm(values, vmin, vmax, log):
+    """
+    Normalizer for the cell fill. Defaults to the 1 / 99 percentiles of the
+    cells actually on screen, which keeps a handful of extreme cells from
+    flattening the rest.
+    """
+    finite = np.asarray(values)[np.isfinite(values)]
+    if log:
+        finite = finite[finite > 0]
+    if finite.size == 0:
+        raise ValueError("no finite (or positive, for log scaling) values to color by")
+    if vmin is None:
+        vmin = np.percentile(finite, 1)
+    if vmax is None:
+        vmax = np.percentile(finite, 99)
+    if log:
+        return mpl_colors.LogNorm(vmin=max(vmin, finite.min()), vmax=vmax)
+    return mpl_colors.Normalize(vmin=vmin, vmax=vmax)

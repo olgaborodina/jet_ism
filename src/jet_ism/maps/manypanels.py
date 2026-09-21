@@ -390,6 +390,160 @@ class snapshot2:
         return f
 
 
+    def overlap2_disk_random(self, mask_random, lbox, slab_width=None, imsize=2000,
+                              showbar='bottom', show=True, savefig_file=None, t0=0,
+                              range=(-5, 0), vmin=-2, vmax=2, title='',
+                              T_max=1e5, r_max_kpc=15.0, type='gas',
+                              scalebar_size=None, scalebar_label=None):
+        """
+        Two-panel face-on and edge-on maps of a random mask overlaid on the gas
+        density map, in disk-aligned coordinates from get_disk_frame (BH-centered;
+        falls back to cold-gas angular momentum within r_max_kpc when
+        PartType0/RotatedCoordinates is absent).
+
+        The disk-frame two-panel twin of snapshot.overlap_random (onepanel): same
+        density base (fixed-temperature CoolWarm) with the random field painted on
+        top through sfrmap.
+
+        Parameters
+        ----------
+        mask_random: boolean array of the random mask, shape (number of gas particles in snapshot file)
+        lbox, slab_width, imsize : projection geometry (same as overlap2_disk_temp)
+        showbar : 'bottom' | 'right' | 'none' | 'blank'
+        show: whether to show the plot, boolean, default True
+        savefig_file: filename to save the figure, default None (not saving)
+        t0: time offset for the title in Myr, default 0
+        range: color range for the random map in log scale, default (-5, 0)
+        vmin, vmax: log density range for color, default (-2, 2); None -> 1/99 percentile auto
+        T_max : K. Upper temperature cut on the gas that sets the axis (type='gas').
+        r_max_kpc : kpc. Only particles within this radius of the BH define the
+            disk normal; pass None to use all of them.
+        type : {'gas', 'stars'}. Which population sets the disk normal. 'stars'
+            always recomputes the axis from PartType4, ignoring the gas-aligned
+            RotatedCoordinates when present.
+        title : optional title above the face-on panel
+        """
+        _check_showbar(showbar)
+        if scalebar_size is None:
+            scalebar_size = _nice_scalebar_size(lbox)
+        if scalebar_label is None:
+            scalebar_label = f'{scalebar_size:g}'
+        t_low, t_up = 2.0, 7.0  # 1e2K, 1e7K, the fixed base shade of overlap_random
+        rmin, rmax = range
+
+        with h5py.File(self.fn, 'r') as part:
+            coords_disk, _, _ = get_disk_frame(part, T_max=T_max,
+                                               r_max_kpc=r_max_kpc, type=type)
+
+        cn0 = np.ones((imsize, imsize)) * 1e-6  # dens placeholder
+        cn1 = np.ones((imsize, imsize)) * 1e4   # temp placeholder
+
+        center_zero = np.zeros(3)
+        ch_face = get_channel_gas_rhotemp(self.fn, center=center_zero, lbox=lbox,
+                                           slab_width=slab_width, imsize=imsize,
+                                           orientation='xy', coords_override=coords_disk)
+        ch_edge = get_channel_gas_rhotemp(self.fn, center=center_zero, lbox=lbox,
+                                           slab_width=slab_width, imsize=imsize,
+                                           orientation='xz', coords_override=coords_disk)
+
+        if vmin is None or vmax is None:
+            x = ch_face[0][ch_face[0] > 0]
+            vmin0, vmax0 = np.log10(np.percentile(x, 1)), np.log10(np.percentile(x, 99))
+            if vmin is None: vmin = vmin0
+            if vmax is None: vmax = vmax0
+
+        rn_face = get_channel_random(self.fn, mask_random, center=center_zero, lbox=lbox,
+                                      slab_width=slab_width, imsize=imsize,
+                                      orientation='xy', coords_override=coords_disk)
+        rn_edge = get_channel_random(self.fn, mask_random, center=center_zero, lbox=lbox,
+                                      slab_width=slab_width, imsize=imsize,
+                                      orientation='xz', coords_override=coords_disk)
+
+        # `range` is shadowed by the color-range argument, so no builtin range() below
+        fields = []
+        for ch_gas, ch_rn in ((ch_face, rn_face), (ch_edge, rn_edge)):
+            img_dens = color.CoolWarm(color.NL(cn1, range=(t_low, t_up)),
+                                       color.NL(ch_gas[0], range=(vmin, vmax)))
+            img_rn = sfrmap(color.NL(ch_rn[1], range=(rmin, rmax)),
+                             color.NL(cn0, range=(-7, -6)))
+            scale = color.NL(ch_rn[1], range=(rmin, rmax))
+            fields.append(overlay(img_dens, img_rn, 2 * np.nan_to_num(scale)))
+
+        #-------- create cmaps:
+        density_array = 10 ** np.linspace(vmin, vmax, 100)
+        r_array = 10 ** np.linspace(rmin, rmax, 100)
+        Density_cmap, R_cmap = np.meshgrid(density_array, r_array, indexing='ij')
+        cbar_random = sfrmap(color.NL(R_cmap, range=(rmin, rmax)),
+                              color.NL(np.ones_like(Density_cmap) * 1e-6, range=(-7, -6)))
+        cbar_density = color.CoolWarm(
+            color.NL(np.ones_like(Density_cmap) * 1e4, range=(t_low, t_up)),
+            color.NL(Density_cmap.T, range=(vmin, vmax)))
+
+        #---------
+        labels = ['Face-on', 'Edge-on']
+        extent = [-lbox / 2, lbox / 2, -lbox / 2, lbox / 2]
+
+        def _draw_panels(panel_axes):
+            for i, img in enumerate(fields):
+                ax = panel_axes[i]
+                ax.imshow(img, extent=extent, origin='lower')
+                ax.text(0.05, 0.92, labels[i], color='white', fontsize=15,
+                        weight='bold', transform=ax.transAxes)
+                if i == 0:
+                    ax.set_title(title, fontsize=15)
+                if i == 1:
+                    ax.set_title(self._time_title(t0), fontsize=15)
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+                ax.set_xticks([]); ax.set_yticks([])
+
+        if showbar == 'bottom':
+            f, axes = plt.subplots(2, 2, width_ratios=[0.5, 0.5],
+                                    height_ratios=[0.85, 0.15], figsize=(11, 6.5))
+            f.subplots_adjust(hspace=0.35, wspace=0.05)
+            _draw_panels(axes[0])
+            axes[1][0].imshow(cbar_random, extent=[rmin, rmax, rmin, rmax], aspect=0.18)
+            axes[1][0].set_xlabel(r'log random', labelpad=2, fontsize=13)
+            axes[1][0].set_yticks([])
+            axes[1][1].imshow(cbar_density, extent=[vmin, vmax, vmin, vmax], aspect=0.18)
+            axes[1][1].set_xlabel(r'log $\rho$ [$M_\odot$ pc$^{-2}$]', labelpad=2, fontsize=13)
+            axes[1][1].set_yticks([])
+
+        elif showbar == 'right':
+            f, axes = plt.subplots(1, 4, width_ratios=[0.45, 0.45, 0.06, 0.06], figsize=(13, 5))
+            f.subplots_adjust(wspace=0.3)
+            _draw_panels(axes)
+            axes[2].imshow(np.transpose(cbar_random, axes=(1, 0, 2)),
+                            extent=[rmin, rmax, rmax, rmin], aspect=6.5)
+            axes[2].set_ylabel(r'log random', labelpad=4)
+            axes[2].set_xticks([])
+            axes[3].imshow(np.transpose(cbar_density, axes=(1, 0, 2)),
+                            extent=[vmin, vmax, vmax, vmin], aspect=6.5)
+            axes[3].set_ylabel(r'log $\rho$ [$M_\odot$ pc$^{-2}$]', labelpad=4)
+            axes[3].set_xticks([])
+            axes[3].yaxis.tick_right()
+            axes[3].yaxis.set_label_position('right')
+
+        elif showbar == 'none':
+            f, axes = plt.subplots(1, 2, width_ratios=[0.5, 0.5], figsize=(11, 5.5))
+            f.subplots_adjust(wspace=0.05)
+            _draw_panels(axes)
+
+        elif showbar == 'blank':
+            f, axes = plt.subplots(1, 2, width_ratios=[0.5, 0.5], figsize=(11, 5.5))
+            f.subplots_adjust(wspace=0.05)
+            for i, img in enumerate(fields):
+                axes[i].imshow(img, extent=extent, origin='lower')
+                axes[i].set_xticks([]); axes[i].set_yticks([])
+
+        if savefig_file is not None:
+            plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
+        if show:
+            plt.show()
+        else:
+            plt.close()
+        return f
+
+
     def overlap2_sigma_v_los_coarse(self, lbox, coarse_size, slab_width=None,
                                      orientation='xy', show=True, showbar='bottom',
                                      range_sigma=(0, 300), range_vlos=(-300, 300),
