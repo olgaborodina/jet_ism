@@ -257,6 +257,27 @@ def surface_density_factor(unit_length_cm, unit_mass_g, lbox, imsize):
     return (unit_mass_g / MSUN_IN_G) / pix_pc ** 2
 
 
+# How a 3-vector maps onto a painted map's displayed axes: (index, sign) for the
+# horizontal and vertical data axes, plus the depth axis. Measured directly from
+# pos2device rather than assumed -- note 'yz' runs its vertical axis along -z
+# (gaepsi2's camera side vector), so anything drawn over a 'yz' map must flip its
+# z component or it will be mirrored against the image.
+PROJ_AXES = {
+    'xy': ((0, 1.0), (1, 1.0), 2),
+    'yz': ((1, 1.0), (2, -1.0), 0),
+    'xz': ((0, 1.0), (2, 1.0), 1),
+}
+
+
+def project_vector(vec, orientation):
+    """
+    Project a 3-vector onto the (x, y) data axes of a map painted with this
+    orientation. Returns (dx, dy) in the same units as vec.
+    """
+    (ih, sh), (iv, sv), _ = PROJ_AXES[orientation]
+    return sh * float(vec[ih]), sv * float(vec[iv])
+
+
 SHOWBAR_OPTIONS = ('bottom', 'right', 'none', 'blank')
 
 

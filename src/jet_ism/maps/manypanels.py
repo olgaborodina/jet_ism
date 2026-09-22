@@ -1,13 +1,13 @@
 from .. import (unit_velocity, unit_length, unit_mass, unit_time_in_megayr, PROTONMASS, BOLTZMANN, mu, GAMMA, get_time_from_snap, get_time_title, rho_to_numdensity, _make_gif, megayear, get_center_vec, TEMP_HOT_MIN, get_disk_frame)
 from .base import *
 from .base import _nice_scalebar_size, _check_showbar, SHOWBAR_OPTIONS
-from .base import surface_density_factor
+from .base import surface_density_factor, project_vector
 from ..gas.general import *
 from .get_channel import *
 from .onepanel import _draw_jet_contour
 
 import matplotlib.font_manager as fm
-from matplotlib.patches import Rectangle, ConnectionPatch
+from matplotlib.patches import Rectangle, ConnectionPatch, FancyArrowPatch
 from matplotlib.ticker import MaxNLocator
 from matplotlib import patheffects
 import warnings
@@ -839,9 +839,12 @@ class snapshot2:
         """
         Resolve the single coordinate frame every panel of a zoom row shares.
 
-        Returns (proj, coords_override, center_use, length_unit). For
-        'face-on'/'edge-on' the disk frame is computed once here, so the panels
-        cannot drift relative to one another.
+        Returns (proj, coords_override, center_use, length_unit, R), where R
+        carries a vector from the raw simulation frame into the frame the panels
+        are painted in (identity for 'xy'/'yz'/'xz'; None when the disk frame
+        came from shipped RotatedCoordinates, whose rotation is unrecoverable).
+        For 'face-on'/'edge-on' the disk frame is computed once here, so the
+        panels cannot drift relative to one another.
         """
         disk_views = {'face-on': 'xy', 'faceon': 'xy', 'edge-on': 'xz', 'edgeon': 'xz'}
         if orientation in disk_views:
@@ -854,13 +857,15 @@ class snapshot2:
                     stacklevel=3,
                 )
             with h5py.File(self.fn, 'r') as part:
-                coords_override, _, _ = get_disk_frame(part, T_max=T_max,
-                                                       r_max_kpc=r_max_kpc, type=type)
+                coords_override, _, axis_info = get_disk_frame(
+                    part, T_max=T_max, r_max_kpc=r_max_kpc, type=type)
             center_use = np.zeros(3)
+            rot = axis_info['R']
         elif orientation in ('xy', 'yz', 'xz'):
             proj = orientation
             coords_override = None
             center_use = self.center if center is None else np.asarray(center, dtype=float)
+            rot = np.eye(3)
         else:
             raise ValueError(
                 "orientation must be one of 'xy', 'yz', 'xz', 'face-on', 'edge-on', "
@@ -883,7 +888,7 @@ class snapshot2:
                 "relabel the density axis) if you need physical units.",
                 stacklevel=3,
             )
-        return proj, coords_override, center_use, length_unit
+        return proj, coords_override, center_use, length_unit, rot
 
     def _zoom_auto_vlim(self, sigma, lo, hi, i, lb):
         """Fill in whichever of (lo, hi) is None from the 1st/99th percentile."""
@@ -905,7 +910,10 @@ class snapshot2:
     def _zoom_draw_panels(self, map_axes, norm_boxes, imgs, showbar, length_unit,
                           panel_labels, sb_sizes, sb_labels, title, t0,
                           zoom_lines, zoom_color, zoom_lw, zoom_outline,
-                          sb_color='white', sb_loc='lower center', sb_fontsize=12):
+                          sb_color='white', sb_loc='lower center', sb_fontsize=12,
+                          jet_axis=False, jet_axis_vec=(1, 0, 0),
+                          jet_axis_length=None, jet_axis_color='white',
+                          jet_axis_lw=0.8, rot=None, proj=None):
         """Draw the panel images, scalebars, titles, zoom boxes and connectors."""
         n = len(norm_boxes)
         for i, (lb, sw) in enumerate(norm_boxes):
@@ -930,6 +938,15 @@ class snapshot2:
                         else f'{sb_size:g} {length_unit}')
             add_scalebar(ax, lb, size=sb_size, label=sb_label,
                          color=sb_color, loc=sb_loc, fontsize=sb_fontsize)
+            if jet_axis:
+                # default arm length is this panel's own scalebar, so the marker
+                # is legible at every zoom and its foreshortening can be read off
+                # against the bar next to it
+                alen = jet_axis_length if jet_axis_length is not None else sb_size
+                apw = [patheffects.withStroke(linewidth=jet_axis_lw + 1.0,
+                                              foreground='0.15')]
+                self._zoom_draw_axis_arrow(ax, jet_axis_vec, rot, proj, alen,
+                                           jet_axis_color, jet_axis_lw, apw)
             if i == 0 and title:
                 ax.set_title(title, fontsize=15, loc='left')
             if i == n - 1:
@@ -965,6 +982,36 @@ class snapshot2:
                     xyB=(-half_next, sgn * half_next), coordsB=ax_b.transData,
                     color=zoom_color, lw=zoom_lw, zorder=3, path_effects=pe)
                 ax_a.add_artist(con)
+
+    @staticmethod
+    def _zoom_draw_axis_arrow(ax, vec_raw, rot, proj, length, color, lw, pe):
+        """
+        Draw an arrow from the panel centre along a fixed simulation-frame
+        direction, carried into the frame the panel is painted in.
+
+        Drawn double-headed, because a jet axis is bipolar and its sign is not
+        meaningful. Each arm is `length` in 3D, in code length units, so what is
+        drawn is the projection: an axis tilted out of the plane of the sky comes
+        out short, and one pointing straight at the viewer collapses to nothing.
+        That foreshortening is the point -- with length tied to the scalebar, the
+        arm is as long as the bar only when the axis lies in the plane of the sky,
+        so the two can be compared by eye.
+        """
+        v = np.asarray(vec_raw, dtype=float)
+        n = np.linalg.norm(v)
+        if n == 0:
+            raise ValueError("jet_axis_vec must be a non-zero vector")
+        dx, dy = project_vector(np.asarray(rot) @ (v / n) * length, proj)
+        if dx == 0.0 and dy == 0.0:
+            return None
+        arrow = FancyArrowPatch((-dx, -dy), (dx, dy), arrowstyle='<|-|>',
+                                mutation_scale=5, color=color, lw=lw,
+                                shrinkA=0, shrinkB=0, zorder=11, path_effects=pe)
+        ax.add_patch(arrow)
+        # hub at the launch point, in points so it looks the same at every zoom
+        ax.plot([0.0], [0.0], marker='o', markersize=3.2, color='black',
+                linestyle='none', zorder=12)
+        return arrow
 
     @staticmethod
     def _zoom_style_cbar(cax, nticks=3, axis='y', **kw):
@@ -1116,7 +1163,7 @@ class snapshot2:
         if rho_label is None:
             rho_label = r'$\log\,\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$]'
 
-        proj, coords_override, center_use, length_unit = self._zoom_frame(
+        proj, coords_override, center_use, length_unit, rot = self._zoom_frame(
             orientation, center, T_max, r_max_kpc, type, length_unit)
 
         # --- paint every panel in that frame ---
@@ -1232,7 +1279,9 @@ class snapshot2:
                            rho_label=None, jet_label=None, figsize=None,
                            scalebar_size=None, scalebar_label=None,
                            scalebar_color='white', scalebar_loc='lower center',
-                           scalebar_fontsize=12):
+                           scalebar_fontsize=12, jet_axis=False,
+                           jet_axis_vec=(1, 0, 0), jet_axis_length=None,
+                           jet_axis_color='white', jet_axis_lw=0.8):
         """
         Row of panels zooming into the centre, jet tracer over a greyscale gas
         surface density map. The jet counterpart of overlap2_zoom_temp, sharing
@@ -1273,6 +1322,22 @@ class snapshot2:
             per-panel 1st/99th percentile. `vlims` takes one (lo, hi) per panel
             and is the way to pin the greyscale across a movie; the ranges used
             are always left on self.zoom_vlims.
+        jet_axis : draw an arrow from each panel's centre along a fixed
+            simulation-frame direction, default False. Useful once the panels
+            are in the disk frame, where the launch axis is no longer any of the
+            plotted axes.
+        jet_axis_vec : that direction in the RAW simulation frame, default
+            (1, 0, 0) -- the +x launch axis of the jet runs.
+        jet_axis_length : each arm's 3D length in code length units. Default
+            None -> that panel's own scalebar, so the marker stays legible from
+            the widest panel to the narrowest. What is drawn is the projection,
+            so an arm reaches the scalebar's length only when the axis lies in
+            the plane of the sky; anything shorter is foreshortening, and an axis
+            along the line of sight collapses to nothing.
+        jet_axis_color, jet_axis_lw : marker colour and line width, default
+            'white' and 0.8. It is drawn double-headed, with a small black hub at
+            the launch point: a jet axis is bipolar, so the launch vector's sign
+            carries no information.
         weight : passed to get_channel_jet_tracer. 'mass' (default) gives the
             mass-weighted mean jet tracer, sum(m X)/sum(m): a real fraction,
             independent of pixel size, so the colour tracks how jet-dominated
@@ -1311,7 +1376,7 @@ class snapshot2:
         if jet_label is None:
             jet_label = r'$\log\,X_{\rm jet}$'
 
-        proj, coords_override, center_use, length_unit = self._zoom_frame(
+        proj, coords_override, center_use, length_unit, rot = self._zoom_frame(
             orientation, center, T_max, r_max_kpc, type, length_unit)
 
         greymap = make_colormap(cmap_density)
@@ -1371,7 +1436,9 @@ class snapshot2:
         self._zoom_draw_panels(map_axes, norm_boxes, imgs, showbar, length_unit,
                                panel_labels, sb_sizes, sb_labels, title, t0,
                                zoom_lines, zoom_color, zoom_lw, zoom_outline,
-                               scalebar_color, scalebar_loc, scalebar_fontsize)
+                               scalebar_color, scalebar_loc, scalebar_fontsize,
+                               jet_axis, jet_axis_vec, jet_axis_length,
+                               jet_axis_color, jet_axis_lw, rot, proj)
 
         if cbar_axes is not None:
             # one greyscale density bar per panel, each on its own range

@@ -67,6 +67,14 @@ def get_disk_frame(part, T_max=1e5, r_max_kpc=15.0, type='gas'):
         center_source  : 'blackhole' or 'gas_centroid'
         center         : (3,) BH (or gas-centroid) position in the input frame
         center_vel     : (3,) BH (or gas-centroid) velocity in the input frame
+        R              : (3,3) rotation carrying a vector from the input frame
+                         into the returned disk frame. Use it to carry a fixed
+                         direction (e.g. the jet launch axis) into that frame.
+                         Note "input frame" means whatever pos_key was read: for
+                         a snapshot carrying RotatedCoordinates with type='gas'
+                         that is already the shipped disk-aligned frame, so R is
+                         the identity and a direction given in raw Coordinates
+                         would not be carried correctly.
     """
     if type not in ('gas', 'stars'):
         raise ValueError("type must be 'gas' or 'stars'")
@@ -130,4 +138,5 @@ def get_disk_frame(part, T_max=1e5, r_max_kpc=15.0, type='gas'):
         'center_source': center_source,
         'center': c_pos,
         'center_vel': c_vel,
+        'R': np.eye(3) if use_rotated else rot.as_matrix(),
     }
