@@ -280,7 +280,8 @@ def _nice_scalebar_size(lbox):
     return 10 * 10 ** exp
 
 
-def add_scalebar(ax, lbox, size=None, label=None, color='white', loc='lower center'):
+def add_scalebar(ax, lbox, size=None, label=None, color='white', loc='lower center',
+                 fontsize=12):
     """
     Add an AnchoredSizeBar to ax. Auto-picks a nice size ~10% of lbox if size is None.
     label defaults to the numeric value of size (no unit suffix).
@@ -290,6 +291,6 @@ def add_scalebar(ax, lbox, size=None, label=None, color='white', loc='lower cent
     bar = AnchoredSizeBar(ax.transData, size, label, loc,
                           pad=0.2, color=color, frameon=False,
                           size_vertical=size / 100,
-                          fontproperties=fm.FontProperties(size=12), sep=3)
+                          fontproperties=fm.FontProperties(size=fontsize), sep=3)
     ax.add_artist(bar)
     return bar

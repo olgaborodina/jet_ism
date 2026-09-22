@@ -780,6 +780,228 @@ class snapshot2:
             plt.close()
         return f
 
+
+    # ------------------------------------------------------------------
+    # shared scaffolding for the overlap2_zoom_* rows
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _zoom_boxes(boxes):
+        """Normalize `boxes` to [(lbox, slab_width), ...] and sanity-check order."""
+        norm = []
+        for b in boxes:
+            if np.isscalar(b):
+                lb, sw = float(b), float(b)
+            else:
+                b = tuple(b)
+                lb = float(b[0])
+                sw = float(b[1]) if len(b) > 1 and b[1] is not None else float(b[0])
+            norm.append((lb, sw))
+        if len(norm) == 0:
+            raise ValueError("boxes must contain at least one (lbox, slab_width) entry")
+        if any(norm[i + 1][0] >= norm[i][0] for i in range(len(norm) - 1)):
+            warnings.warn(
+                "boxes are not strictly decreasing in lbox; the zoom boxes and "
+                "connector lines assume each panel is contained in the previous one.",
+                stacklevel=3,
+            )
+        return norm
+
+    @staticmethod
+    def _zoom_per_panel(val, n, name):
+        """Broadcast None/scalar to one value per panel, or validate a sequence."""
+        if val is None or np.isscalar(val):
+            return [val] * n
+        val = list(val)
+        if len(val) != n:
+            raise ValueError(
+                f"{name} must be None, a scalar, or a sequence of length {n}"
+            )
+        return val
+
+    def _zoom_resolve_vlims(self, vlims, vmin, vmax, n):
+        """vlims (one (lo, hi) per panel) wins over vmin/vmax; returns two lists."""
+        if vlims is not None:
+            vlims = [tuple(v) for v in vlims]
+            if len(vlims) != n:
+                raise ValueError(
+                    f"vlims must have one (lo, hi) pair per panel, i.e. length "
+                    f"{n}, got {len(vlims)}"
+                )
+            if vmin is not None or vmax is not None:
+                warnings.warn("vlims overrides vmin/vmax; ignoring vmin/vmax.",
+                              stacklevel=3)
+            return [v[0] for v in vlims], [v[1] for v in vlims]
+        return (self._zoom_per_panel(vmin, n, 'vmin'),
+                self._zoom_per_panel(vmax, n, 'vmax'))
+
+    def _zoom_frame(self, orientation, center, T_max, r_max_kpc, type, length_unit):
+        """
+        Resolve the single coordinate frame every panel of a zoom row shares.
+
+        Returns (proj, coords_override, center_use, length_unit). For
+        'face-on'/'edge-on' the disk frame is computed once here, so the panels
+        cannot drift relative to one another.
+        """
+        disk_views = {'face-on': 'xy', 'faceon': 'xy', 'edge-on': 'xz', 'edgeon': 'xz'}
+        if orientation in disk_views:
+            proj = disk_views[orientation]
+            if center is not None:
+                warnings.warn(
+                    f"center is ignored for orientation={orientation!r}: the disk "
+                    "frame from get_disk_frame is centered on the black hole "
+                    "(or the gas centroid when there is none).",
+                    stacklevel=3,
+                )
+            with h5py.File(self.fn, 'r') as part:
+                coords_override, _, _ = get_disk_frame(part, T_max=T_max,
+                                                       r_max_kpc=r_max_kpc, type=type)
+            center_use = np.zeros(3)
+        elif orientation in ('xy', 'yz', 'xz'):
+            proj = orientation
+            coords_override = None
+            center_use = self.center if center is None else np.asarray(center, dtype=float)
+        else:
+            raise ValueError(
+                "orientation must be one of 'xy', 'yz', 'xz', 'face-on', 'edge-on', "
+                f"got {orientation!r}"
+            )
+
+        if length_unit is None:
+            length_unit = self._length_unit_label()
+
+        with h5py.File(self.fn, 'r') as p:
+            H = p['Header'].attrs
+            hub = float(H.get('HubbleParam', 1.0))
+            a = 1.0 / (1.0 + float(H.get('Redshift', 0.0)))
+        if abs(hub - 1.0) > 1e-6 or abs(a - 1.0) > 1e-6:
+            warnings.warn(
+                f"snapshot has HubbleParam={hub:g}, a={a:g}: lengths and masses "
+                "are left in code units, so the scalebar is in comoving "
+                f"{length_unit}/h and the colorbar in Msun/(pc/h)^2 with no "
+                "Hubble correction. Divide lengths and masses by h yourself (and "
+                "relabel the density axis) if you need physical units.",
+                stacklevel=3,
+            )
+        return proj, coords_override, center_use, length_unit
+
+    def _zoom_auto_vlim(self, sigma, lo, hi, i, lb):
+        """Fill in whichever of (lo, hi) is None from the 1st/99th percentile."""
+        if lo is not None and hi is not None:
+            return lo, hi
+        x = sigma[sigma > 0]
+        if x.size == 0:
+            warnings.warn(
+                f"panel {i} (lbox={lb:g}) has no gas with positive column "
+                "density; falling back to a (-2, 2) log density range.",
+                stacklevel=3,
+            )
+            lo0, hi0 = -2.0, 2.0   # log Msun/pc^2
+        else:
+            lo0 = np.log10(np.percentile(x, 1))
+            hi0 = np.log10(np.percentile(x, 99))
+        return (lo0 if lo is None else lo), (hi0 if hi is None else hi)
+
+    def _zoom_draw_panels(self, map_axes, norm_boxes, imgs, showbar, length_unit,
+                          panel_labels, sb_sizes, sb_labels, title, t0,
+                          zoom_lines, zoom_color, zoom_lw, zoom_outline,
+                          sb_color='white', sb_loc='lower center', sb_fontsize=12):
+        """Draw the panel images, scalebars, titles, zoom boxes and connectors."""
+        n = len(norm_boxes)
+        for i, (lb, sw) in enumerate(norm_boxes):
+            ax = map_axes[i]
+            half = lb / 2
+            ax.imshow(imgs[i], extent=[-half, half, -half, half], origin='lower')
+            ax.set_xlim(-half, half)
+            ax.set_ylim(-half, half)
+            ax.set_xticks([])
+            ax.set_yticks([])
+            if showbar == 'blank':
+                continue
+
+            if panel_labels:
+                label = f'{lb:g} {length_unit}'
+                if sw != lb:
+                    label += f', depth {sw:g}'
+                ax.text(0.05, 0.93, label, color='white', fontsize=12,
+                        weight='bold', transform=ax.transAxes)
+            sb_size = sb_sizes[i] if sb_sizes[i] is not None else _nice_scalebar_size(lb)
+            sb_label = (sb_labels[i] if sb_labels[i] is not None
+                        else f'{sb_size:g} {length_unit}')
+            add_scalebar(ax, lb, size=sb_size, label=sb_label,
+                         color=sb_color, loc=sb_loc, fontsize=sb_fontsize)
+            if i == 0 and title:
+                ax.set_title(title, fontsize=15, loc='left')
+            if i == n - 1:
+                ax.set_title(self._time_title(t0), fontsize=15, loc='right')
+
+        if showbar == 'blank':
+            return
+        # a white line vanishes over the white gap between two panels, so both
+        # the box and the connectors are stroked with a contrasting outline
+        pe = ([patheffects.withStroke(linewidth=zoom_lw + 1.6,
+                                      foreground=zoom_outline)]
+              if zoom_outline is not None else None)
+        for i in range(n - 1):
+            half_next = norm_boxes[i + 1][0] / 2
+            ax_a, ax_b = map_axes[i], map_axes[i + 1]
+            ax_a.add_patch(Rectangle((-half_next, -half_next),
+                                     2 * half_next, 2 * half_next,
+                                     fill=False, edgecolor=zoom_color,
+                                     lw=zoom_lw, zorder=10, path_effects=pe))
+            if not zoom_lines:
+                continue
+            # right edge of the zoom box -> matching corner of the next frame.
+            # The connector belongs to the LEFT axes, not the figure: a figure
+            # artist paints after every axes, so it would cut through both the
+            # box outline and the next panel whatever zorder it carried. Owned
+            # by ax_a it draws above ax_a's image (zorder 0) and above its
+            # spines (2.5), so the line runs unbroken out through the frame,
+            # but under the box (zorder 10); and because ax_a is drawn before
+            # ax_b, the next panel and its spine cover it where they meet.
+            for sgn in (1, -1):
+                con = ConnectionPatch(
+                    xyA=(half_next, sgn * half_next), coordsA=ax_a.transData,
+                    xyB=(-half_next, sgn * half_next), coordsB=ax_b.transData,
+                    color=zoom_color, lw=zoom_lw, zorder=3, path_effects=pe)
+                ax_a.add_artist(con)
+
+    @staticmethod
+    def _zoom_style_cbar(cax, nticks=3, axis='y', **kw):
+        """
+        Pin the tick geometry instead of inheriting it. styles.make_scientific
+        loads the 'science' style, which points ticks inward and adds them to the
+        top and right; on an image colorbar that puts marks inside the dark bar
+        and on two edges that carry no numbers, so the marks and their labels end
+        up on opposite sides.
+        """
+        opts = dict(which='both', labelsize=8, direction='out',
+                    top=False, right=False)
+        opts.update(kw)
+        cax.tick_params(**opts)
+        # the bars are short, so cap the ticks rather than let them crowd
+        if axis == 'y':
+            cax.yaxis.set_major_locator(MaxNLocator(nticks))
+        else:
+            cax.xaxis.set_major_locator(MaxNLocator(nticks))
+
+    @staticmethod
+    def _zoom_center_cbars(f, cbar_axes, map_axes):
+        """
+        Centre each colorbar under its own panel.
+
+        The gridspec spreads the bottom row between the same outer margins as the
+        maps, which left-aligns the first colorbar and right-aligns the last
+        instead of centring them. Draw once so the maps' aspect has been applied,
+        then recentre each bar, keeping the width the gridspec gave it.
+        """
+        f.canvas.draw()
+        for cax, map_ax in zip(cbar_axes, map_axes):
+            mp = map_ax.get_position()
+            cp = cax.get_position()
+            cax.set_position([mp.x0 + 0.5 * (mp.width - cp.width), cp.y0,
+                              cp.width, cp.height])
+
     def overlap2_zoom_temp(self, boxes=((120, 120), (60, 60), (20, 20), (6, 3)),
                             imsize=2000, orientation='xy', showbar='bottom',
                             show=True, savefig_file=None, t0=0,
@@ -789,7 +1011,9 @@ class snapshot2:
                             zoom_lines=True, zoom_color='white', zoom_lw=0.99,
                             zoom_outline='0.25',
                             length_unit=None, rho_label=None, figsize=None,
-                            scalebar_size=None, scalebar_label=None):
+                            scalebar_size=None, scalebar_label=None,
+                            scalebar_color='white', scalebar_loc='lower center',
+                            scalebar_fontsize=12):
         """
         Row of density+temperature maps zooming progressively into the center,
         each panel outlined in the previous one.
@@ -863,8 +1087,12 @@ class snapshot2:
             real surface densities and do not move when imsize changes. No
             Hubble correction is applied (exact for the h = 1 runs; a warning
             is issued otherwise).
-        scalebar_size, scalebar_label : scalar or per-panel sequence. Default
-            None -> a nice round ~10% of that panel's own lbox.
+        scalebar_size, scalebar_label : scalar or per-panel sequence, e.g.
+            scalebar_size=[20, 10, 5, 1] with scalebar_label=['20 kpc', ...].
+            Default None -> a nice round ~10% of that panel's own lbox. Pass
+            them explicitly to keep the bars identical across a movie's frames.
+        scalebar_color, scalebar_loc, scalebar_fontsize : bar styling, forwarded
+            to maps.base.add_scalebar. Defaults 'white', 'lower center', 12.
 
         Returns
         -------
@@ -880,97 +1108,16 @@ class snapshot2:
                 "Use 'bottom' (a colorbar per panel), 'none', or 'blank'."
             )
 
-        # --- normalize boxes to [(lbox, slab_width), ...] ---
-        norm_boxes = []
-        for b in boxes:
-            if np.isscalar(b):
-                lb, sw = float(b), float(b)
-            else:
-                b = tuple(b)
-                lb = float(b[0])
-                sw = float(b[1]) if len(b) > 1 and b[1] is not None else float(b[0])
-            norm_boxes.append((lb, sw))
-        if len(norm_boxes) == 0:
-            raise ValueError("boxes must contain at least one (lbox, slab_width) entry")
+        norm_boxes = self._zoom_boxes(boxes)
         n = len(norm_boxes)
-        if any(norm_boxes[i + 1][0] >= norm_boxes[i][0] for i in range(n - 1)):
-            warnings.warn(
-                "boxes are not strictly decreasing in lbox; the zoom boxes and "
-                "connector lines assume each panel is contained in the previous one.",
-                stacklevel=2,
-            )
-
-        def _per_panel(val, name):
-            if val is None or np.isscalar(val):
-                return [val] * n
-            val = list(val)
-            if len(val) != n:
-                raise ValueError(
-                    f"{name} must be None, a scalar, or a sequence of length {n}"
-                )
-            return val
-
-        if vlims is not None:
-            vlims = [tuple(v) for v in vlims]
-            if len(vlims) != n:
-                raise ValueError(
-                    f"vlims must have one (lo, hi) pair per panel, i.e. length "
-                    f"{n}, got {len(vlims)}"
-                )
-            if vmin is not None or vmax is not None:
-                warnings.warn("vlims overrides vmin/vmax; ignoring vmin/vmax.",
-                              stacklevel=2)
-            vmins = [v[0] for v in vlims]
-            vmaxs = [v[1] for v in vlims]
-        else:
-            vmins = _per_panel(vmin, 'vmin')
-            vmaxs = _per_panel(vmax, 'vmax')
-        sb_sizes = _per_panel(scalebar_size, 'scalebar_size')
-        sb_labels = _per_panel(scalebar_label, 'scalebar_label')
+        vmins, vmaxs = self._zoom_resolve_vlims(vlims, vmin, vmax, n)
+        sb_sizes = self._zoom_per_panel(scalebar_size, n, 'scalebar_size')
+        sb_labels = self._zoom_per_panel(scalebar_label, n, 'scalebar_label')
         if rho_label is None:
             rho_label = r'$\log\,\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$]'
 
-        # --- one fixed coordinate frame + center for the whole row ---
-        disk_views = {'face-on': 'xy', 'faceon': 'xy', 'edge-on': 'xz', 'edgeon': 'xz'}
-        if orientation in disk_views:
-            proj = disk_views[orientation]
-            if center is not None:
-                warnings.warn(
-                    f"center is ignored for orientation={orientation!r}: the disk "
-                    "frame from get_disk_frame is centered on the black hole "
-                    "(or the gas centroid when there is none).",
-                    stacklevel=2,
-                )
-            with h5py.File(self.fn, 'r') as part:
-                coords_override, _, _ = get_disk_frame(part, T_max=T_max,
-                                                       r_max_kpc=r_max_kpc, type=type)
-            center_use = np.zeros(3)
-        elif orientation in ('xy', 'yz', 'xz'):
-            proj = orientation
-            coords_override = None
-            center_use = self.center if center is None else np.asarray(center, dtype=float)
-        else:
-            raise ValueError(
-                "orientation must be one of 'xy', 'yz', 'xz', 'face-on', 'edge-on', "
-                f"got {orientation!r}"
-            )
-
-        if length_unit is None:
-            length_unit = self._length_unit_label()
-
-        with h5py.File(self.fn, 'r') as _p:
-            _H = _p['Header'].attrs
-            _hub = float(_H.get('HubbleParam', 1.0))
-            _a = 1.0 / (1.0 + float(_H.get('Redshift', 0.0)))
-        if abs(_hub - 1.0) > 1e-6 or abs(_a - 1.0) > 1e-6:
-            warnings.warn(
-                f"snapshot has HubbleParam={_hub:g}, a={_a:g}: lengths and masses "
-                "are left in code units, so the scalebar is in comoving "
-                f"{length_unit}/h and the colorbar in Msun/(pc/h)^2 with no "
-                "Hubble correction. Divide lengths and masses by h yourself (and "
-                "relabel via rho_label) if you need physical units.",
-                stacklevel=2,
-            )
+        proj, coords_override, center_use, length_unit = self._zoom_frame(
+            orientation, center, T_max, r_max_kpc, type, length_unit)
 
         # --- paint every panel in that frame ---
         imgs, used_vlims = [], []
@@ -984,23 +1131,7 @@ class snapshot2:
             # density whose limits mean the same thing at any resolution
             sigma = ch[0] * surface_density_factor(self.UnitLength, self.UnitMass,
                                                    lb, imsize)
-            lo, hi = vmins[i], vmaxs[i]
-            if lo is None or hi is None:
-                x = sigma[sigma > 0]
-                if x.size == 0:
-                    warnings.warn(
-                        f"panel {i} (lbox={lb:g}) has no gas with positive column "
-                        "density; falling back to a (-2, 2) log density range.",
-                        stacklevel=2,
-                    )
-                    lo0, hi0 = -2.0, 2.0   # log Msun/pc^2
-                else:
-                    lo0 = np.log10(np.percentile(x, 1))
-                    hi0 = np.log10(np.percentile(x, 99))
-                if lo is None:
-                    lo = lo0
-                if hi is None:
-                    hi = hi0
+            lo, hi = self._zoom_auto_vlim(sigma, vmins[i], vmaxs[i], i, lb)
             imgs.append(color.CoolWarm(color.NL(ch[1], range=(tmin, tmax)),
                                        color.NL(sigma, range=(lo, hi))))
             used_vlims.append((lo, hi))
@@ -1029,62 +1160,10 @@ class snapshot2:
             map_axes = list(axes[0])
             cbar_axes = None
 
-        for i, (lb, sw) in enumerate(norm_boxes):
-            ax = map_axes[i]
-            half = lb / 2
-            ax.imshow(imgs[i], extent=[-half, half, -half, half], origin='lower')
-            ax.set_xlim(-half, half)
-            ax.set_ylim(-half, half)
-            ax.set_xticks([])
-            ax.set_yticks([])
-            if showbar == 'blank':
-                continue
-
-            if panel_labels:
-                label = f'{lb:g} {length_unit}'
-                if sw != lb:
-                    label += f', depth {sw:g}'
-                ax.text(0.05, 0.93, label, color='white', fontsize=12,
-                        weight='bold', transform=ax.transAxes)
-            sb_size = sb_sizes[i] if sb_sizes[i] is not None else _nice_scalebar_size(lb)
-            sb_label = (sb_labels[i] if sb_labels[i] is not None
-                        else f'{sb_size:g} {length_unit}')
-            add_scalebar(ax, lb, size=sb_size, label=sb_label)
-            if i == 0 and title:
-                ax.set_title(title, fontsize=15, loc='left')
-            if i == n - 1:
-                ax.set_title(self._time_title(t0), fontsize=15, loc='right')
-
-        # --- zoom boxes + connectors ---
-        if showbar != 'blank':
-            # a white line vanishes over the white gap between two panels, so both
-            # the box and the connectors are stroked with a contrasting outline
-            pe = ([patheffects.withStroke(linewidth=zoom_lw + 1.6,
-                                          foreground=zoom_outline)]
-                  if zoom_outline is not None else None)
-            for i in range(n - 1):
-                half_next = norm_boxes[i + 1][0] / 2
-                ax_a, ax_b = map_axes[i], map_axes[i + 1]
-                ax_a.add_patch(Rectangle((-half_next, -half_next),
-                                         2 * half_next, 2 * half_next,
-                                         fill=False, edgecolor=zoom_color,
-                                         lw=zoom_lw, zorder=10, path_effects=pe))
-                if not zoom_lines:
-                    continue
-                # right edge of the zoom box -> matching corner of the next frame.
-                # The connector belongs to the LEFT axes, not the figure: a figure
-                # artist paints after every axes, so it would cut through both the
-                # box outline and the next panel whatever zorder it carried. Owned
-                # by ax_a it draws above ax_a's image (zorder 0) and above its
-                # spines (2.5), so the line runs unbroken out through the frame,
-                # but under the box (zorder 10); and because ax_a is drawn before
-                # ax_b, the next panel and its spine cover it where they meet.
-                for sgn in (1, -1):
-                    con = ConnectionPatch(
-                        xyA=(half_next, sgn * half_next), coordsA=ax_a.transData,
-                        xyB=(-half_next, sgn * half_next), coordsB=ax_b.transData,
-                        color=zoom_color, lw=zoom_lw, zorder=3, path_effects=pe)
-                    ax_a.add_artist(con)
+        self._zoom_draw_panels(map_axes, norm_boxes, imgs, showbar, length_unit,
+                               panel_labels, sb_sizes, sb_labels, title, t0,
+                               zoom_lines, zoom_color, zoom_lw, zoom_outline,
+                               scalebar_color, scalebar_loc, scalebar_fontsize)
 
         # --- one 2D colorbar per panel: shared log T, per-panel log rho ---
         if cbar_axes is not None:
@@ -1104,32 +1183,14 @@ class snapshot2:
                            extent=[tmin, tmax, lo, hi], aspect='auto',
                            origin='lower')
                 cax.set_xlabel(r'$\log\,T$ [K]', fontsize=10)
-                # Pin the tick geometry instead of inheriting it. styles.make_scientific
-                # loads the 'science' style, which points ticks inward and adds them
-                # to the top and right; on an image colorbar that puts marks inside
-                # the dark bar and on two edges that carry no numbers, so the marks
-                # and their labels end up on opposite sides.
-                cax.tick_params(which='both', labelsize=8, direction='out',
-                                top=False, right=False)
-                # the bar is short, so cap the rho ticks rather than let them crowd
-                cax.yaxis.set_major_locator(MaxNLocator(3))
+                self._zoom_style_cbar(cax)
                 # same quantity on every bar, only the range differs, so one
                 # label on the left and per-panel ticks on each
                 if i == 0:
                     cax.set_ylabel(rho_label, fontsize=10)
 
         if cbar_axes is not None:
-            # The gridspec spreads the bottom row between the same outer margins
-            # as the maps, which left-aligns the first colorbar and right-aligns
-            # the last instead of centring them. Draw once so the maps' aspect
-            # has been applied, then recentre each bar under its own panel,
-            # keeping the width the gridspec gave it.
-            f.canvas.draw()
-            for cax, map_ax in zip(cbar_axes, map_axes):
-                mp = map_ax.get_position()
-                cp = cax.get_position()
-                cax.set_position([mp.x0 + 0.5 * (mp.width - cp.width), cp.y0,
-                                  cp.width, cp.height])
+            self._zoom_center_cbars(f, cbar_axes, map_axes)
 
         # left on the instance so an auto-scaled reference frame can be reused
         # verbatim via vlims= for the rest of a movie or comparison set
@@ -1143,6 +1204,212 @@ class snapshot2:
             plt.close()
         return f
 
+    @staticmethod
+    def _zoom_blend(base_rgba, top_rgba, alpha):
+        """
+        Alpha-composite `top` over `base` with an explicit per-pixel alpha.
+
+        base.overlay is deliberately not used here: it squashes its weight
+        through a sigmoid that returns ~0.71 for a weight of zero, so pixels
+        with no jet tracer at all would still be covered by 70% of the jet
+        colormap's dark low end and the greyscale underneath would be lost.
+        A linear ramp leaves the base untouched at jmin and matches the colorbar.
+        """
+        a = alpha[..., None]
+        rgb = base_rgba[..., :3] * (1.0 - a) + top_rgba[..., :3] * a
+        return np.clip(rgb, 0, 255).astype(np.uint8)
+
+    def overlap2_zoom_jet(self, boxes=((120, 120), (60, 60), (20, 20), (6, 3)),
+                           imsize=2000, orientation='xy', showbar='bottom',
+                           show=True, savefig_file=None, t0=0,
+                           jmin=-3, jmax=0,
+                           vmin=None, vmax=None, vlims=None,
+                           center=None, panel_labels=False, title='',
+                           T_max=1e5, r_max_kpc=15.0, type='gas', weight='mass',
+                           cmap_density='gray', cmap_jet='plasma',
+                           zoom_lines=True, zoom_color='white', zoom_lw=0.99,
+                           zoom_outline='0.25', length_unit=None,
+                           rho_label=None, jet_label=None, figsize=None,
+                           scalebar_size=None, scalebar_label=None,
+                           scalebar_color='white', scalebar_loc='lower center',
+                           scalebar_fontsize=12):
+        """
+        Row of panels zooming into the centre, jet tracer over a greyscale gas
+        surface density map. The jet counterpart of overlap2_zoom_temp, sharing
+        its frame, zoom boxes and connectors.
+
+        The gas is greyscale so the colour channel is free for the jet tracer.
+        Density is normalised per panel, because the column density inside a
+        6 kpc box is far above that of a 120 kpc box and one shared range would
+        leave the inner panels black or blown out; each panel therefore carries
+        its own density bar. The jet tracer is on one range for the whole row,
+        so its colours mean the same thing in every panel and it needs only a
+        single shared bar, drawn vertically beside the maps.
+
+        Requires PartType0/Jet_Tracer, so this is for the custom-jet Arepo runs
+        only; get_channel_jet_tracer raises a clear error on snapshots without it.
+
+        Parameters
+        ----------
+        boxes : sequence of (lbox, slab_width), widest to narrowest. A bare
+            scalar entry means (lbox, lbox). Default
+            ((120,120),(60,60),(20,20),(6,3)) in code length units.
+        imsize : Npixel per panel. Each panel is a separate pass over the
+            snapshot, and this method paints two channels per panel.
+        orientation : 'xy' | 'yz' | 'xz' | 'face-on' | 'edge-on'. The disk frame
+            is computed once and reused by every panel, so the row is a pure
+            crop. 'face-on'/'edge-on' centre on the BH and ignore `center`.
+        showbar : 'bottom' (density bar per panel + one shared jet bar) |
+            'none' | 'blank'. 'right' is not supported.
+        jmin, jmax : log jet tracer range, shared by every panel, which also sets
+            the overlay opacity: transparent at jmin, opaque at jmax. Defaults
+            (-3, 0) are physical rather than fitted to the data: X_jet = 1 is
+            gas entirely of jet origin, and 1e-3 is a conventional floor for
+            calling gas jet-affected at all (cf. the 2e-3 threshold in
+            propagation/rampressure.py). Being fixed, they already mean the same
+            thing in every panel, snapshot and run, so a movie needs nothing
+            pinned here -- only vlims, which is per-panel and data-derived.
+        vmin, vmax, vlims : log gas surface density range in Msun/pc^2. None ->
+            per-panel 1st/99th percentile. `vlims` takes one (lo, hi) per panel
+            and is the way to pin the greyscale across a movie; the ranges used
+            are always left on self.zoom_vlims.
+        weight : passed to get_channel_jet_tracer. 'mass' (default) gives the
+            mass-weighted mean jet tracer, sum(m X)/sum(m): a real fraction,
+            independent of pixel size, so the colour tracks how jet-dominated
+            the gas actually is and the jet spine stays bright as you zoom in.
+            'tracer' instead paints the bare sum of X over the column, which is
+            extensive -- it falls with pixel area and with how much jet material
+            happens to lie along the sightline, so the jet appears to fade when
+            zooming in even though nothing physical changed.
+        cmap_density, cmap_jet : matplotlib colormap names for the gas and the
+            jet. Default 'gray' and 'plasma'.
+        type, T_max, r_max_kpc : disk-axis options for 'face-on'/'edge-on';
+            type='stars' gives a much more aperture-stable axis.
+        Remaining arguments behave as in overlap2_zoom_temp.
+
+        Returns
+        -------
+        matplotlib Figure. The density range used per panel is also left on
+        self.zoom_vlims as a list of (lo, hi) pairs.
+        """
+        _check_showbar(showbar)
+        if showbar == 'right':
+            raise ValueError(
+                "showbar='right' is not supported by overlap2_zoom_jet: each panel "
+                "has its own density normalization, so one shared density bar to "
+                "the right would be wrong for all but one panel. Use 'bottom' "
+                "(a density bar per panel plus the shared jet bar), 'none', or 'blank'."
+            )
+
+        norm_boxes = self._zoom_boxes(boxes)
+        n = len(norm_boxes)
+        vmins, vmaxs = self._zoom_resolve_vlims(vlims, vmin, vmax, n)
+        sb_sizes = self._zoom_per_panel(scalebar_size, n, 'scalebar_size')
+        sb_labels = self._zoom_per_panel(scalebar_label, n, 'scalebar_label')
+        if rho_label is None:
+            rho_label = r'$\log\,\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$]'
+        if jet_label is None:
+            jet_label = r'$\log\,X_{\rm jet}$'
+
+        proj, coords_override, center_use, length_unit = self._zoom_frame(
+            orientation, center, T_max, r_max_kpc, type, length_unit)
+
+        greymap = make_colormap(cmap_density)
+        jetcmap = make_colormap(cmap_jet)
+
+        # The jet range is fixed, not derived from the data, so a colour means
+        # the same jet fraction in every panel, every snapshot and every run
+        # without anything having to be pinned.
+        self.zoom_jlims = (jmin, jmax)
+
+        imgs, used_vlims = [], []
+        for i, (lb, sw) in enumerate(norm_boxes):
+            ch = get_channel_gas_rhotemp(self.fn, center=center_use, lbox=lb,
+                                         slab_width=sw, imsize=imsize,
+                                         orientation=proj,
+                                         coords_override=coords_override)
+            # mass per pixel in code units -> Msun/pc^2, resolution independent
+            sigma = ch[0] * surface_density_factor(self.UnitLength, self.UnitMass,
+                                                   lb, imsize)
+            lo, hi = self._zoom_auto_vlim(sigma, vmins[i], vmaxs[i], i, lb)
+            chj = get_channel_jet_tracer(self.fn, center=center_use, lbox=lb,
+                                         slab_width=sw, imsize=imsize,
+                                         orientation=proj, weight=weight,
+                                         coords_override=coords_override)
+            # NL returns nan for empty pixels; gaepsi2 interpolates the raw array,
+            # so clean them before indexing the colormap
+            with np.errstate(divide='ignore', invalid='ignore'):
+                sn = color.NL(sigma, range=(lo, hi))
+                jn = color.NL(chj[1], range=(jmin, jmax))
+            sn = np.clip(np.nan_to_num(sn, nan=0.0), 0.0, 1.0)
+            jn = np.clip(np.nan_to_num(jn, nan=0.0), 0.0, 1.0)
+            imgs.append(self._zoom_blend(greymap(sn), jetcmap(jn), jn))
+            used_vlims.append((lo, hi))
+
+        # --- layout: maps, a density bar per panel, one shared jet bar at right ---
+        if showbar == 'bottom':
+            if figsize is None:
+                figsize = (3.3 * n, 4.6)
+            f, axes = plt.subplots(2, n, height_ratios=[1.0, 0.17], figsize=figsize,
+                                   squeeze=False)
+            # right margin leaves the strip the shared jet bar is placed into
+            f.subplots_adjust(wspace=0.08, hspace=0.05, right=0.93)
+            map_axes = list(axes[0])
+            gs = axes[1, 0].get_gridspec()
+            for ax in axes[1]:
+                ax.remove()
+            gs_cbar = gs[1, :].subgridspec(1, n, wspace=0.45)
+            cbar_axes = [f.add_subplot(gs_cbar[0, i]) for i in range(n)]
+        else:
+            if figsize is None:
+                figsize = (3.3 * n, 3.7)
+            f, axes = plt.subplots(1, n, figsize=figsize, squeeze=False)
+            f.subplots_adjust(wspace=0.08)
+            map_axes = list(axes[0])
+            cbar_axes = None
+
+        self._zoom_draw_panels(map_axes, norm_boxes, imgs, showbar, length_unit,
+                               panel_labels, sb_sizes, sb_labels, title, t0,
+                               zoom_lines, zoom_color, zoom_lw, zoom_outline,
+                               scalebar_color, scalebar_loc, scalebar_fontsize)
+
+        if cbar_axes is not None:
+            # one greyscale density bar per panel, each on its own range
+            for i, (lo, hi) in enumerate(used_vlims):
+                cax = cbar_axes[i]
+                grad = np.repeat((10 ** np.linspace(lo, hi, 256))[None, :], 8, axis=0)
+                cax.imshow(greymap(color.NL(grad, range=(lo, hi))),
+                           extent=[lo, hi, 0, 1], aspect='auto', origin='lower')
+                cax.set_yticks([])
+                self._zoom_style_cbar(cax, nticks=4, axis='x')
+                # same quantity on every bar, only the range differs, so the
+                # label goes once and each bar keeps its own ticks
+                if i == 0:
+                    cax.set_xlabel(rho_label, fontsize=10)
+            self._zoom_center_cbars(f, cbar_axes, map_axes)
+
+            # the jet range is shared, so one bar serves the whole row; put it
+            # vertically beside the maps rather than under any single panel
+            mp = map_axes[-1].get_position()
+            jax = f.add_axes([mp.x1 + 0.010, mp.y0, 0.011, mp.height])
+            jgrad = np.repeat((10 ** np.linspace(jmin, jmax, 256))[:, None], 8, axis=1)
+            jax.imshow(jetcmap(color.NL(jgrad, range=(jmin, jmax))),
+                       extent=[0, 1, jmin, jmax], aspect='auto', origin='lower')
+            jax.set_xticks([])
+            jax.yaxis.tick_right()
+            jax.yaxis.set_label_position('right')
+            jax.set_ylabel(jet_label, fontsize=11)
+            self._zoom_style_cbar(jax, nticks=4, right=True, left=False)
+
+        self.zoom_vlims = used_vlims
+
+        if savefig_file is not None:
+            plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
+        if show:
+            plt.show()
+        else:
+            plt.close()
+        return f
 
 def overlap2_jet_temp_gif(figures_directory, lbox, slab_width, timestep=4):
     """
