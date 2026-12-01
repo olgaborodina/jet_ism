@@ -1,9 +1,12 @@
-from .. import (unit_velocity, unit_length, unit_mass, unit_time_in_megayr, PROTONMASS, BOLTZMANN, mu, GAMMA, get_time_from_snap, get_time_title, rho_to_numdensity, megayear, get_center_vec, TEMP_HOT_MIN)
+from .. import (unit_velocity, unit_length, unit_mass, unit_time_in_megayr, PROTONMASS, BOLTZMANN, mu, GAMMA, get_time_from_snap, get_time_title, rho_to_numdensity, megayear, get_center_vec, TEMP_HOT_MIN, get_disk_frame)
 from .base import *
 from .base import _nice_scalebar_size, _check_showbar, SHOWBAR_OPTIONS
 from .base import surface_density_factor, sfr_surface_density_factor
 from ..gas.general import *
 from .get_channel import *
+
+import os
+import warnings
 
 import matplotlib.font_manager as fm
 from matplotlib.patches import Circle
@@ -57,9 +60,33 @@ class snapshot:
         else:
             return r'$z=$%.4f' % self.redshift
 
+    def _orient(self, orientation, center, type='gas', r_max_kpc=15.0, T_max=1e5):
+        """
+        Resolve `orientation` for one map. Returns (proj, center, coords_override)
+        to hand to every get_channel_* call of that map.
+
+        'xy'/'yz'/'xz' project the raw coordinates about `center` (self.center
+        when None). 'faceon'/'edgeon' (or 'face-on'/'edge-on') rotate the gas
+        into the BH-centered disk frame of get_disk_frame once, here, and paint
+        it face-on as 'xy' or edge-on as 'xz' (disk normal up the image), the
+        same convention as the manypanels disk and zoom maps. That frame is
+        centered on the BH, so `center` is ignored for those.
+        """
+        views = {'faceon': 'xy', 'face-on': 'xy', 'edgeon': 'xz', 'edge-on': 'xz'}
+        if orientation in views:
+            if center is not None:
+                warnings.warn(f"center is ignored for orientation={orientation!r}: the "
+                              "disk frame is centered on the black hole (or the gas "
+                              "centroid when there is none).", stacklevel=3)
+            with h5py.File(self.fn, 'r') as part:
+                coords, _, _ = get_disk_frame(part, T_max=T_max, r_max_kpc=r_max_kpc, type=type)
+            return views[orientation], np.zeros(3), coords
+        return orientation, (self.center if center is None else center), None
+
     def overlap_jet(self, lbox, slab_width=None, imsize=2000, orientation='xy', showbar='bottom',
                     show=True, range=(-5,0), vmin=None, vmax=None, center=None,
-                    t0=0, scalebar_size=None, scalebar_label=None, savefig_file=None):
+                    t0=0, scalebar_size=None, scalebar_label=None, savefig_file=None,
+                    type='gas', r_max_kpc=15.0, T_max=1e5):
         """
         plot jet map overlaid on top of gas density + temp map
 
@@ -67,7 +94,10 @@ class snapshot:
         ----------
         lbox: box length
         slab_width: projection depth
-        orientation: projection of 'xy','yz','xz'
+        orientation: projection of 'xy','yz','xz', or 'faceon'/'edgeon' (also
+            'face-on'/'edge-on') for the BH-centered disk frame of get_disk_frame;
+            the disk views ignore center
+        type, r_max_kpc, T_max: faceon/edgeon only, passed to get_disk_frame
         imsize: Npixel of the image
         showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
         show: whether to show the plot, boolean, default True
@@ -78,8 +108,7 @@ class snapshot:
         """
         _check_showbar(showbar)
         BoxSize = self.BoxSize
-        if center is None:
-            center = self.center
+        proj, center, coords = self._orient(orientation, center, type, r_max_kpc, T_max)
         if scalebar_size is None:
             scalebar_size = _nice_scalebar_size(lbox)
         if scalebar_label is None:
@@ -92,7 +121,7 @@ class snapshot:
 
         # gas rho temp
         channels = get_channel_gas_rhotemp(self.fn,center=center,lbox=lbox,slab_width=slab_width,
-                                   imsize=imsize,orientation=orientation)
+                                   imsize=imsize,orientation=proj, coords_override=coords)
         # painted mass per pixel -> Msun/pc^2 (resolution independent)
         channels[0] *= self._sigma_factor(lbox, imsize)
         x = channels[0][channels[0] > 0]
@@ -105,7 +134,7 @@ class snapshot:
 
         # jet tracer
         channels = get_channel_jet_tracer(self.fn, center=center, lbox=lbox, slab_width=slab_width,
-                                          imsize=imsize, jetcolumn=-1, orientation=orientation)
+                                          imsize=imsize, jetcolumn=-1, orientation=proj, coords_override=coords)
         img2 = jetmap(color.NL(channels[1], range=(jmin, jmax)), color.NL(cn0, range=(-7, -6)))
 
         scale = color.NL(channels[1], range=(jmin, jmax))
@@ -174,7 +203,8 @@ class snapshot:
 
     def overlap_shock(self, lbox, slab_width=None, imsize=2000, orientation='xy', showbar='bottom',
                         show=True, range=(-3.5, -1.8), vmin=None, vmax=None, center=None,
-                        t0=0, scalebar_size=None, scalebar_label=None, savefig_file=None):
+                        t0=0, scalebar_size=None, scalebar_label=None, savefig_file=None,
+                        type='gas', r_max_kpc=15.0, T_max=1e5):
         """
         plot shock map overlaid on top of gas density+temp map
 
@@ -182,7 +212,10 @@ class snapshot:
         ----------
         lbox: box length
         slab_width: projection depth
-        orientation: projection of 'xy','yz','xz'
+        orientation: projection of 'xy','yz','xz', or 'faceon'/'edgeon' (also
+            'face-on'/'edge-on') for the BH-centered disk frame of get_disk_frame;
+            the disk views ignore center
+        type, r_max_kpc, T_max: faceon/edgeon only, passed to get_disk_frame
         imsize: Npixel of the image
         showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
         show: whether to show the plot, boolean, default True
@@ -193,8 +226,7 @@ class snapshot:
         """
         _check_showbar(showbar)
         BoxSize = self.BoxSize
-        if center is None:
-            center = self.center
+        proj, center, coords = self._orient(orientation, center, type, r_max_kpc, T_max)
         if scalebar_size is None:
             scalebar_size = _nice_scalebar_size(lbox)
         if scalebar_label is None:
@@ -207,7 +239,7 @@ class snapshot:
 
         # gas rho temp
         channels = get_channel_gas_rhotemp(self.fn, center=center, lbox=lbox, slab_width=slab_width,
-                                   imsize=imsize, orientation=orientation)
+                                   imsize=imsize, orientation=proj, coords_override=coords)
         # painted mass per pixel -> Msun/pc^2 (resolution independent)
         channels[0] *= self._sigma_factor(lbox, imsize)
         x = channels[0][channels[0] > 0]
@@ -221,7 +253,7 @@ class snapshot:
 
         # shock
         channels = get_channel_shock(self.fn, center=center, lbox=lbox, slab_width=slab_width,
-                                          imsize=imsize, shockcolumn=-1, orientation=orientation)
+                                          imsize=imsize, shockcolumn=-1, orientation=proj, coords_override=coords)
         img2 = shockmap(color.NL(channels[0], range=(smin, smax)), color.NL(cn0, range=(-7, -6)))
 
         scale = color.NL(channels[0], range=(smin, smax))
@@ -279,7 +311,8 @@ class snapshot:
 
     def overlap_soundspeed(self, lbox, slab_width=None, imsize=2000, orientation='xy', show=True,
                             showbar='bottom', range=(4, 5.2), vmin=-2, vmax=2, center=None, savefig_file=None, t0=0,
-                            scalebar_size=None, scalebar_label=None):
+                            scalebar_size=None, scalebar_label=None,
+                            type='gas', r_max_kpc=15.0, T_max=1e5):
         """
         plot sound speed map overlaid on top of gas density+temp map
 
@@ -287,7 +320,10 @@ class snapshot:
         ----------
         lbox: box length
         slab_width: projection depth
-        orientation: projection of 'xy','yz','xz'
+        orientation: projection of 'xy','yz','xz', or 'faceon'/'edgeon' (also
+            'face-on'/'edge-on') for the BH-centered disk frame of get_disk_frame;
+            the disk views ignore center
+        type, r_max_kpc, T_max: faceon/edgeon only, passed to get_disk_frame
         imsize: Npixel of the image
         show: whether to show the plot, boolean, default True
         showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
@@ -299,8 +335,7 @@ class snapshot:
         """
         _check_showbar(showbar)
         BoxSize = self.BoxSize
-        if center is None:
-            center = self.center
+        proj, center, coords = self._orient(orientation, center, type, r_max_kpc, T_max)
         if scalebar_size is None:
             scalebar_size = _nice_scalebar_size(lbox)
         if scalebar_label is None:
@@ -314,7 +349,7 @@ class snapshot:
         
         # gas rho temp
         channels = get_channel_gas_rhotemp(self.fn,center=center, lbox=lbox, slab_width=slab_width,
-                                   imsize=imsize, orientation=orientation)
+                                   imsize=imsize, orientation=proj, coords_override=coords)
         # painted mass per pixel -> Msun/pc^2 (resolution independent)
         channels[0] *= self._sigma_factor(lbox, imsize)
         x = channels[0][channels[0] > 0]
@@ -328,7 +363,7 @@ class snapshot:
         
         # sound speed
         channels = get_channel_soundspeed(self.fn, center=center, lbox=lbox, slab_width=slab_width,
-                                          imsize=imsize, sscolumn=-1, orientation=orientation)
+                                          imsize=imsize, sscolumn=-1, orientation=proj, coords_override=coords)
         img2 = shockmap(color.N(channels[0], range=(ss_low, ss_up)), color.NL(cn0, range=(-7, -6)))
 
         #---------
@@ -396,7 +431,8 @@ class snapshot:
 
     def overlap_pressure(self, lbox, slab_width=None, imsize=2000, orientation='xy', show=True,
                          showbar='bottom', pmin=-15, pmax=-9, vmin=-2, vmax=2, center=None,
-                         savefig_file=None, t0=0, scalebar_size=None, scalebar_label=None):
+                         savefig_file=None, t0=0, scalebar_size=None, scalebar_label=None,
+                         type='gas', r_max_kpc=15.0, T_max=1e5):
         """
         plot mass-weighted thermal pressure map (log scale, cgs dyn/cm^2)
 
@@ -404,7 +440,10 @@ class snapshot:
         ----------
         lbox: box length
         slab_width: projection depth
-        orientation: projection of 'xy','yz','xz'
+        orientation: projection of 'xy','yz','xz', or 'faceon'/'edgeon' (also
+            'face-on'/'edge-on') for the BH-centered disk frame of get_disk_frame;
+            the disk views ignore center
+        type, r_max_kpc, T_max: faceon/edgeon only, passed to get_disk_frame
         imsize: Npixel of the image
         show: whether to show the plot, boolean, default True
         showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
@@ -416,8 +455,7 @@ class snapshot:
         """
         _check_showbar(showbar)
         BoxSize = self.BoxSize
-        if center is None:
-            center = self.center
+        proj, center, coords = self._orient(orientation, center, type, r_max_kpc, T_max)
         if scalebar_size is None:
             scalebar_size = _nice_scalebar_size(lbox)
         if scalebar_label is None:
@@ -429,7 +467,7 @@ class snapshot:
 
         # mass-weighted pressure
         channels = get_channel_pressure(self.fn, center=center, lbox=lbox, slab_width=slab_width,
-                                        imsize=imsize, orientation=orientation)
+                                        imsize=imsize, orientation=proj, coords_override=coords)
         img2 = shockmap(color.NL(channels[1], range=(pmin, pmax)), color.NL(cn0, range=(-7, -6)))
 
         # cmap for colorbar
@@ -485,7 +523,8 @@ class snapshot:
 
     def overlap_pressure_ratio(self, lbox, slab_width=None, imsize=2000, orientation='xy', show=True,
                          showbar='bottom', fmin=-15, fmax=-9, vmin=-2, vmax=2, center=None,
-                         savefig_file=None, t0=0, scalebar_size=None, scalebar_label=None):
+                         savefig_file=None, t0=0, scalebar_size=None, scalebar_label=None,
+                         type='gas', r_max_kpc=15.0, T_max=1e5):
         """
         plo thermal pressure to ram pressure map (log scale)
 
@@ -493,7 +532,10 @@ class snapshot:
         ----------
         lbox: box length
         slab_width: projection depth
-        orientation: projection of 'xy','yz','xz'
+        orientation: projection of 'xy','yz','xz', or 'faceon'/'edgeon' (also
+            'face-on'/'edge-on') for the BH-centered disk frame of get_disk_frame;
+            the disk views ignore center
+        type, r_max_kpc, T_max: faceon/edgeon only, passed to get_disk_frame
         imsize: Npixel of the image
         show: whether to show the plot, boolean, default True
         showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
@@ -505,8 +547,7 @@ class snapshot:
         """
         _check_showbar(showbar)
         BoxSize = self.BoxSize
-        if center is None:
-            center = self.center
+        proj, center, coords = self._orient(orientation, center, type, r_max_kpc, T_max)
         if scalebar_size is None:
             scalebar_size = _nice_scalebar_size(lbox)
         if scalebar_label is None:
@@ -518,9 +559,9 @@ class snapshot:
 
         # mass-weighted pressure
         channels_p = get_channel_pressure(self.fn, center=center, lbox=lbox, slab_width=slab_width,
-                                        imsize=imsize, orientation=orientation)
+                                        imsize=imsize, orientation=proj, coords_override=coords)
         channels_ramp = get_channel_ram_pressure(self.fn, center=center, lbox=lbox, slab_width=slab_width,
-                                        imsize=imsize, orientation=orientation)
+                                        imsize=imsize, orientation=proj, coords_override=coords)
         img2 = shockmap(color.NL(channels_p[1] / channels_ramp[1], range=(fmin, fmax)), color.NL(cn0, range=(-7, -6)))
 
         # cmap for colorbar
@@ -576,7 +617,8 @@ class snapshot:
 
     def overlap_temp(self, lbox, slab_width=None, imsize=2000, orientation='xy', showbar='bottom',
                     show=True, savefig_file=None, t0=0, tmin=2.5, tmax=7.0, vmin=-2, vmax=2, center=None,
-                    scalebar_size=None, scalebar_label=None):
+                    scalebar_size=None, scalebar_label=None,
+                    type='gas', r_max_kpc=15.0, T_max=1e5):
         """
         plot jet map overlaid on top of gas density+temp map
         
@@ -585,7 +627,10 @@ class snapshot:
         lbox: box length
         slab_width: projection depth
         imsize: Npixel of the image
-        orientation: projection of 'xy','yz','xz'
+        orientation: projection of 'xy','yz','xz', or 'faceon'/'edgeon' (also
+            'face-on'/'edge-on') for the BH-centered disk frame of get_disk_frame;
+            the disk views ignore center
+        type, r_max_kpc, T_max: faceon/edgeon only, passed to get_disk_frame
         showbar: whether to show the colorbar, bottom, right, none, or blank
         show: whether to show the plot, boolean, default True
         savefig_file: filename to save the figure, default None (not saving)
@@ -596,8 +641,7 @@ class snapshot:
         """
         _check_showbar(showbar)
         BoxSize = self.BoxSize
-        if center is None:
-            center = self.center
+        proj, center, coords = self._orient(orientation, center, type, r_max_kpc, T_max)
         if scalebar_size is None:
             scalebar_size = _nice_scalebar_size(lbox)
         if scalebar_label is None:
@@ -609,7 +653,7 @@ class snapshot:
 
         # gas rho temp
         channels = get_channel_gas_rhotemp(self.fn,center=center,lbox=lbox,slab_width=slab_width,
-                                   imsize=imsize,orientation=orientation)
+                                   imsize=imsize,orientation=proj, coords_override=coords)
         # painted mass per pixel -> Msun/pc^2 (resolution independent)
         channels[0] *= self._sigma_factor(lbox, imsize)
         x = channels[0][channels[0]>0]
@@ -676,7 +720,8 @@ class snapshot:
                             background=True, snapshot_jet=None, contour_weight='mass',
                             contour_levels=[1e-5], contour_color='lightpink',
                             t0=0, scalebar_size=None, scalebar_label=None,
-                            savefig_file=None):
+                            savefig_file=None,
+                            type='gas', r_max_kpc=15.0, T_max=1e5):
         """
         plot the column-averaged gas metallicity in ZSUN.
 
@@ -692,7 +737,10 @@ class snapshot:
         lbox: box length
         slab_width: projection depth, default lbox
         imsize: Npixel of the image
-        orientation: projection of 'xy','yz','xz'
+        orientation: projection of 'xy','yz','xz', or 'faceon'/'edgeon' (also
+            'face-on'/'edge-on') for the BH-centered disk frame of get_disk_frame;
+            the disk views ignore center
+        type, r_max_kpc, T_max: faceon/edgeon only, passed to get_disk_frame
         showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
         show: whether to show the plot, boolean, default True
         range: log10 color range for Z in ZSUN, default (-1.3, 0.5) = 0.05-3.2 ZSUN
@@ -716,8 +764,12 @@ class snapshot:
         """
         _check_showbar(showbar)
         BoxSize = self.BoxSize
-        if center is None:
-            center = self.center
+        proj, center, coords = self._orient(orientation, center, type, r_max_kpc, T_max)
+        if (coords is not None and snapshot_jet is not None
+                and not os.path.samefile(snapshot_jet.fn, self.fn)):
+            raise ValueError(
+                "snapshot_jet must be this same snapshot for a face-on/edge-on map; "
+                "another snapshot would need carrying into this one's disk frame")
         if scalebar_size is None:
             scalebar_size = _nice_scalebar_size(lbox)
         if scalebar_label is None:
@@ -727,7 +779,7 @@ class snapshot:
 
         channels = get_channel_metallicity(self.fn, center=center, lbox=lbox,
                                            slab_width=slab_width, imsize=imsize,
-                                           orientation=orientation, weight=weight)
+                                           orientation=proj, coords_override=coords, weight=weight)
         # painted mass per pixel -> Msun/pc^2 (resolution independent)
         channels[0] *= self._sigma_factor(lbox, imsize)
         x = channels[0][channels[0] > 0]
@@ -802,7 +854,8 @@ class snapshot:
 
         if snapshot_jet is not None:
             _draw_jet_contour(map_ax, snapshot_jet, lbox, slab_width=slab_width,
-                              orientation=orientation, center=center, imsize=imsize,
+                              orientation=proj, center=center,
+                              coords_override=coords, imsize=imsize,
                               weight=contour_weight, levels=contour_levels,
                               contour_color=contour_color)
 
@@ -1073,7 +1126,8 @@ class snapshot:
 
     def overlap_sfr(self, lbox, slab_width=None, imsize=2000, orientation='xy', showbar='bottom',
                     show=True, range=(-3, 1), vmin=None, vmax=None, weight='sfr', center=None,
-                    t0=0, scalebar_size=None, scalebar_label=None, savefig_file=None):
+                    t0=0, scalebar_size=None, scalebar_label=None, savefig_file=None,
+                    type='gas', r_max_kpc=15.0, T_max=1e5):
         """
         plot the star formation rate surface density on top of a gas density map.
 
@@ -1101,7 +1155,10 @@ class snapshot:
         ----------
         lbox: box length
         slab_width: projection depth
-        orientation: projection of 'xy','yz','xz'
+        orientation: projection of 'xy','yz','xz', or 'faceon'/'edgeon' (also
+            'face-on'/'edge-on') for the BH-centered disk frame of get_disk_frame;
+            the disk views ignore center
+        type, r_max_kpc, T_max: faceon/edgeon only, passed to get_disk_frame
         imsize: Npixel of the image
         showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
         show: whether to show the plot, boolean, default True
@@ -1116,8 +1173,7 @@ class snapshot:
         """
         _check_showbar(showbar)
         BoxSize = self.BoxSize
-        if center is None:
-            center = self.center
+        proj, center, coords = self._orient(orientation, center, type, r_max_kpc, T_max)
         if scalebar_size is None:
             scalebar_size = _nice_scalebar_size(lbox)
         if scalebar_label is None:
@@ -1130,7 +1186,7 @@ class snapshot:
 
         # gas rho temp
         channels = get_channel_gas_rhotemp(self.fn, center=center, lbox=lbox, slab_width=slab_width,
-                                   imsize=imsize, orientation=orientation)
+                                   imsize=imsize, orientation=proj, coords_override=coords)
         # painted mass per pixel -> Msun/pc^2 (resolution independent)
         channels[0] *= self._sigma_factor(lbox, imsize)
         x = channels[0][channels[0]>0]
@@ -1143,7 +1199,7 @@ class snapshot:
 
         # SFR
         channels = get_channel_sfr(self.fn, center=center, lbox=lbox, slab_width=slab_width,
-                                          imsize=imsize, sfrcolumn=-1, orientation=orientation, weight=weight)
+                                          imsize=imsize, sfrcolumn=-1, orientation=proj, coords_override=coords, weight=weight)
         if weight == 'sfr':
             # painted SFR per pixel -> Msun/yr/kpc^2 (resolution independent)
             channels[1] *= sfr_surface_density_factor(self.UnitLength, lbox, imsize)
@@ -1204,7 +1260,8 @@ class snapshot:
 
     def overlap_random(self, mask_random, lbox, slab_width=None, imsize=2000, orientation='xy', showbar='bottom',
                         show=True, range=(-5,0), vmin=-2, vmax=2, center=None,
-                        t0=0, scalebar_size=None, scalebar_label=None, savefig_file=None):
+                        t0=0, scalebar_size=None, scalebar_label=None, savefig_file=None,
+                        type='gas', r_max_kpc=15.0, T_max=1e5):
         """
         plot map of a random mask overlaid on top of gas density+temp map
 
@@ -1213,7 +1270,10 @@ class snapshot:
         mask_random: boolean array of the random mask, shape (number of gas particles in snapshot file)
         lbox: box length
         slab_width: projection depth
-        orientation: projection of 'xy','yz','xz'
+        orientation: projection of 'xy','yz','xz', or 'faceon'/'edgeon' (also
+            'face-on'/'edge-on') for the BH-centered disk frame of get_disk_frame;
+            the disk views ignore center
+        type, r_max_kpc, T_max: faceon/edgeon only, passed to get_disk_frame
         imsize: Npixel of the image
         showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
         show: whether to show the plot, boolean, default True
@@ -1223,8 +1283,7 @@ class snapshot:
         """
         _check_showbar(showbar)
         BoxSize = self.BoxSize
-        if center is None:
-            center = self.center
+        proj, center, coords = self._orient(orientation, center, type, r_max_kpc, T_max)
         if scalebar_size is None:
             scalebar_size = _nice_scalebar_size(lbox)
         if scalebar_label is None:
@@ -1237,7 +1296,7 @@ class snapshot:
 
         # gas rho temp
         channels = get_channel_gas_rhotemp(self.fn, center=center, lbox=lbox, slab_width=slab_width,
-                                   imsize=imsize, orientation=orientation)
+                                   imsize=imsize, orientation=proj, coords_override=coords)
         # painted mass per pixel -> Msun/pc^2 (resolution independent)
         channels[0] *= self._sigma_factor(lbox, imsize)
         x = channels[0][channels[0] > 0]
@@ -1250,7 +1309,7 @@ class snapshot:
 
         # random field
         channels = get_channel_random(self.fn, mask_random, center=center, lbox=lbox, slab_width=slab_width,
-                                          imsize=imsize, orientation=orientation)
+                                          imsize=imsize, orientation=proj, coords_override=coords)
         img2 = randommap(color.NL(channels[1], range=(rmin, rmax)), color.NL(cn0, range=(-7, -6)))
 
         scale = color.NL(channels[1], range=(rmin, rmax))
@@ -1420,7 +1479,8 @@ class snapshot:
     def overlap_coolingtime(self, lbox, slab_width=None, imsize=2000, orientation='xy', show=True, showbar='bottom',
                     range=(-1, 5), vmin=None, vmax=None, weight='none', t0=0, postprocessing=False,
                     center=None, savefig_file=None,
-                    scalebar_size=None, scalebar_label=None):
+                    scalebar_size=None, scalebar_label=None,
+                    type='gas', r_max_kpc=15.0, T_max=1e5):
         """
         plot cooling-time map overlaid on top of gas density+temp map
 
@@ -1428,7 +1488,10 @@ class snapshot:
         ----------
         lbox: box length
         slab_width: projection depth
-        orientation: projection of 'xy','yz','xz'
+        orientation: projection of 'xy','yz','xz', or 'faceon'/'edgeon' (also
+            'face-on'/'edge-on') for the BH-centered disk frame of get_disk_frame;
+            the disk views ignore center
+        type, r_max_kpc, T_max: faceon/edgeon only, passed to get_disk_frame
         imsize: Npixel of the image
         show: whether to show the plot, boolean, default True
         showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
@@ -1441,8 +1504,7 @@ class snapshot:
         """
         _check_showbar(showbar)
         BoxSize = self.BoxSize
-        if center is None:
-            center = self.center
+        proj, center, coords = self._orient(orientation, center, type, r_max_kpc, T_max)
         if scalebar_size is None:
             scalebar_size = _nice_scalebar_size(lbox)
         if scalebar_label is None:
@@ -1454,7 +1516,7 @@ class snapshot:
 
         # cooling time
         channels = get_channel_coolingtime(self.fn, center=center, lbox=lbox, slab_width=slab_width,
-                                   imsize=imsize, orientation=orientation, postprocessing=postprocessing,  weight=weight,)
+                                   imsize=imsize, orientation=proj, coords_override=coords, postprocessing=postprocessing,  weight=weight,)
         # painted mass per pixel -> Msun/pc^2 (resolution independent)
         channels[0] *= self._sigma_factor(lbox, imsize)
         x = channels[0][channels[0]>0]
@@ -1520,7 +1582,8 @@ class snapshot:
 
 def _draw_jet_contour(ax, snapshot_jet, lbox, slab_width=None, orientation='xy',
                       center=None, imsize=2000, weight='tracer',
-                      levels=[1e-4], contour_color='lightpink', linewidths=1.5):
+                      levels=[1e-4], contour_color='lightpink', linewidths=1.5,
+                      coords_override=None):
     """
     Overlay a jet-tracer contour on an axis that already shows a map spanning the
     box extent [0, lbox, 0, lbox] (any overlap_* background).
@@ -1542,13 +1605,16 @@ def _draw_jet_contour(ax, snapshot_jet, lbox, slab_width=None, orientation='xy',
 
     imsize is the grid resolution for the jet-tracer channel; pass the calling
     map's own resolution so the contour matches it (e.g. n_bins for the coarse map).
+
+    coords_override: snapshot_jet's PartType0 coords in the calling map's frame,
+    for face-on/edge-on maps (pass that map's projection as `orientation`).
     """
     if center is None:
         center = snapshot_jet.center
     channels_jet = get_channel_jet_tracer(snapshot_jet.fn, center=center, lbox=lbox,
                                           slab_width=slab_width, imsize=imsize,
                                           jetcolumn=-1, orientation=orientation,
-                                          weight=weight)
+                                          weight=weight, coords_override=coords_override)
     # Pass explicit pixel centers rather than extent=. ax.contour with
     # extent= and the default origin=None puts channels_jet[0,0] at (0,0) and
     # [-1,-1] at (lbox,lbox), while imshow(extent=[0,lbox,0,lbox]) reads the

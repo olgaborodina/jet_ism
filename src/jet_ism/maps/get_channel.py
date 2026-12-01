@@ -186,7 +186,7 @@ def get_channel_jet_tracer(file, center, lbox, slab_width=None, jetcolumn=-1,
     return channels
 
 def get_channel_shock(file, center, lbox, slab_width=None, shockcolumn=-1,
-                           imsize=2000, smlfac=1.0, orientation='xy'):
+                           imsize=2000, smlfac=1.0, orientation='xy', coords_override=None):
     """
     Get channels of the mach number in shock regions
     Input: file (filename, including directory)
@@ -197,13 +197,17 @@ def get_channel_shock(file, center, lbox, slab_width=None, shockcolumn=-1,
            imsize (int, image size, default is 2000)  
            smlfac (float, smoothing length factor, default is 1.0)
            orientation (string, projection of 'xy','yz','xz', default is 'xy')
+           coords_override ((N,3) array, optional): pre-rotated PartType0 coords used
+               for the slab/projection cut instead of the raw Coordinates field.
+               Pass disk-aligned coords for face-on/edge-on views.
     Output: channels (1, imsize, imsize), channels[0]: mach number
     """
     if slab_width is None:
         slab_width = lbox
     
     part = h5py.File(file,'r')['PartType0']
-    mask, gaspos= cut(part, center, lbox, slab_width, orientation)
+    mask, gaspos= cut(part, center, lbox, slab_width, orientation,
+                      coords_override=coords_override)
     
     gasm = part['Masses'][:][mask]
     gasvol = gasm / part['Density'][:][mask]
@@ -224,7 +228,7 @@ def get_channel_shock(file, center, lbox, slab_width=None, shockcolumn=-1,
     return channels
 
 def get_channel_soundspeed(file,center, lbox, slab_width=None, sscolumn=-1,
-                           imsize=2000, smlfac=1.0, orientation='xy'):
+                           imsize=2000, smlfac=1.0, orientation='xy', coords_override=None):
     """
     Get channels of the sound speed
     Input: file (filename, including directory)
@@ -235,13 +239,17 @@ def get_channel_soundspeed(file,center, lbox, slab_width=None, sscolumn=-1,
            imsize (int, image size, default is 2000)  
            smlfac (float, smoothing length factor, default is 1.0)
            orientation (string, projection of 'xy','yz','xz', default is 'xy')
+           coords_override ((N,3) array, optional): pre-rotated PartType0 coords used
+               for the slab/projection cut instead of the raw Coordinates field.
+               Pass disk-aligned coords for face-on/edge-on views.
     Output: channels (1, imsize, imsize), channels[0]: sound speed
     """
     if slab_width is None:
         slab_width = lbox
     
     part = h5py.File(file,'r')
-    mask,gaspos= cut(part['PartType0'],center,lbox,slab_width,orientation)
+    mask,gaspos= cut(part['PartType0'],center,lbox,slab_width,orientation,
+                     coords_override=coords_override)
     
     gasm = part['PartType0/Masses'][:][mask]
     gasvol = gasm / part['PartType0/Density'][:][mask]
@@ -263,7 +271,7 @@ def get_channel_soundspeed(file,center, lbox, slab_width=None, sscolumn=-1,
 
 
 def get_channel_pressure(file, center, lbox, slab_width=None,
-                         imsize=2000, smlfac=1.0, orientation='xy'):
+                         imsize=2000, smlfac=1.0, orientation='xy', coords_override=None):
     """
     Get channels of the gas density and mass weighted thermal pressure (cgs, dyn/cm^2)
     Input: file (filename, including directory)
@@ -273,13 +281,17 @@ def get_channel_pressure(file, center, lbox, slab_width=None,
            imsize (int, image size, default is 2000)
            smlfac (float, smoothing length factor, default is 1.0)
            orientation (string, projection of 'xy','yz','xz', default is 'xy')
+           coords_override ((N,3) array, optional): pre-rotated PartType0 coords used
+               for the slab/projection cut instead of the raw Coordinates field.
+               Pass disk-aligned coords for face-on/edge-on views.
     Output: channels (2, imsize, imsize), channels[0]: column mass, channels[1]: mass weighted thermal pressure
     """
     if slab_width is None:
         slab_width = lbox
 
     part = h5py.File(file, 'r')
-    mask, gaspos = cut(part['PartType0'], center, lbox, slab_width, orientation)
+    mask, gaspos = cut(part['PartType0'], center, lbox, slab_width, orientation,
+                       coords_override=coords_override)
 
     gasm = part['PartType0/Masses'][:][mask]
     gasvol = gasm / part['PartType0/Density'][:][mask]
@@ -300,7 +312,7 @@ def get_channel_pressure(file, center, lbox, slab_width=None,
 
 
 def get_channel_ram_pressure(file, center, lbox, slab_width=None,
-                         imsize=2000, smlfac=1.0, orientation='xy'):
+                         imsize=2000, smlfac=1.0, orientation='xy', coords_override=None):
     """
     Get channels of the gas density and mass weighted thermal pressure (cgs, dyn/cm^2)
     Input: file (filename, including directory)
@@ -310,13 +322,17 @@ def get_channel_ram_pressure(file, center, lbox, slab_width=None,
            imsize (int, image size, default is 2000)
            smlfac (float, smoothing length factor, default is 1.0)
            orientation (string, projection of 'xy','yz','xz', default is 'xy')
+           coords_override ((N,3) array, optional): pre-rotated PartType0 coords used
+               for the slab/projection cut instead of the raw Coordinates field.
+               Pass disk-aligned coords for face-on/edge-on views.
     Output: channels (2, imsize, imsize), channels[0]: column mass, channels[1]: mass weighted thermal pressure
     """
     if slab_width is None:
         slab_width = lbox
 
     part = h5py.File(file, 'r')
-    mask, gaspos = cut(part['PartType0'], center, lbox, slab_width, orientation)
+    mask, gaspos = cut(part['PartType0'], center, lbox, slab_width, orientation,
+                       coords_override=coords_override)
 
     gasm = part['PartType0/Masses'][:][mask]
     gasvol = gasm / part['PartType0/Density'][:][mask]
@@ -561,7 +577,8 @@ def get_channel_v_los_coarse(file, center, lbox, slab_width=None,
 
 
 def get_channel_sfr(file, center, lbox, slab_width=None, sfrcolumn=-1,
-                    imsize=2000, smlfac=1.0, orientation='xy', weight='sfr'):
+                    imsize=2000, smlfac=1.0, orientation='xy', weight='sfr',
+                    coords_override=None):
     """
     Get channels of the star formation rate (SFR)
     Input: file (filename, including directory)
@@ -573,13 +590,17 @@ def get_channel_sfr(file, center, lbox, slab_width=None, sfrcolumn=-1,
            smlfac (float, smoothing length factor, default is 1.0)
            orientation (string, projection of 'xy','yz','xz', default is 'xy')
            weight (string, 'mass' or 'sfr', default is 'sfr', whether to return mass weighted jet tracer or just jet tracer)
+           coords_override ((N,3) array, optional): pre-rotated PartType0 coords used
+               for the slab/projection cut instead of the raw Coordinates field.
+               Pass disk-aligned coords for face-on/edge-on views.
     Output: channels (2, imsize, imsize), channels[0]: column density, channels[1]: weighted sfr
     """
     if slab_width is None:
         slab_width = lbox
     
     part = h5py.File(file,'r')['PartType0']
-    mask, gaspos= cut(part, center, lbox, slab_width, orientation)
+    mask, gaspos= cut(part, center, lbox, slab_width, orientation,
+                      coords_override=coords_override)
     
     gasm = part['Masses'][:][mask]
     gasvol = gasm / part['Density'][:][mask]
@@ -703,7 +724,8 @@ def get_channel_stars(file, center, lbox, slab_width=None,
 
 
 def get_channel_coolingtime(file, center, lbox, slab_width=None, cooltimecolumn=-1,
-                    imsize=2000, smlfac=1.0, orientation='xy', weight='none', postprocessing=False):
+                    imsize=2000, smlfac=1.0, orientation='xy', weight='none', postprocessing=False,
+                    coords_override=None):
     """
     Get channels of the star formation rate (SFR)
     Input: file (filename, including directory)
@@ -715,13 +737,17 @@ def get_channel_coolingtime(file, center, lbox, slab_width=None, cooltimecolumn=
            smlfac (float, smoothing length factor, default is 1.0)
            orientation (string, projection of 'xy','yz','xz', default is 'xy')
            weight (string, 'mass' or 'sfr', default is 'sfr', whether to return mass weighted jet tracer or just jet tracer)
+           coords_override ((N,3) array, optional): pre-rotated PartType0 coords used
+               for the slab/projection cut instead of the raw Coordinates field.
+               Pass disk-aligned coords for face-on/edge-on views.
     Output: channels (2, imsize, imsize), channels[0]: column density, channels[1]: weighted sfr
     """
     if slab_width is None:
         slab_width = lbox
     
     part = h5py.File(file,'r')
-    mask, gaspos= cut(part['PartType0'], center, lbox, slab_width, orientation)
+    mask, gaspos= cut(part['PartType0'], center, lbox, slab_width, orientation,
+                      coords_override=coords_override)
     
     gasm = part['PartType0/Masses'][:][mask]
     gasvol = gasm / part['PartType0/Density'][:][mask]
