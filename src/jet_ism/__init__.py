@@ -40,6 +40,8 @@ unit_time = unit_length / unit_velocity
 unit_time_in_megayr = unit_time / megayear
 
 mu = np.float64(0.6165) # mean molecular weight 
+ZSUN = np.float64(0.0127) # solar metallicity, Asplund+09 photospheric;
+                          # Grevesse+98 (0.02) shifts every Z/ZSUN by -0.20 dex
 
 PROTONMASS = np.float64(1.67262178e-24)
 BOLTZMANN = np.float64(1.38065e-16)

@@ -670,6 +670,150 @@ class snapshot:
             plt.close()
         return f
 
+    def overlap_metallicity(self, lbox, slab_width=None, imsize=2000, orientation='xy',
+                            showbar='bottom', show=True, range=(-1.3, 0.5),
+                            vmin=None, vmax=None, weight='mass', center=None,
+                            background=True, snapshot_jet=None, contour_weight='mass',
+                            contour_levels=[1e-5], contour_color='lightpink',
+                            t0=0, scalebar_size=None, scalebar_label=None,
+                            savefig_file=None):
+        """
+        plot the column-averaged gas metallicity in ZSUN.
+
+        Rendered as a field, not as an alpha overlay: hue carries the
+        metallicity and brightness carries the column density, the same
+        two-channel idiom as the rho-temp map in overlap_temp. Metallicity has
+        no empty state the way the jet tracer does -- every cell carries some Z
+        -- so an overlay taking its alpha from the field itself comes out
+        opaque nearly everywhere and just hides the background.
+
+        Parameters
+        ----------
+        lbox: box length
+        slab_width: projection depth, default lbox
+        imsize: Npixel of the image
+        orientation: projection of 'xy','yz','xz'
+        showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
+        show: whether to show the plot, boolean, default True
+        range: log10 color range for Z in ZSUN, default (-1.3, 0.5) = 0.05-3.2 ZSUN
+        vmin, vmax: log color range for the column density (the brightness
+            axis); default None (1 and 99 percentiles)
+        weight: weighting passed to get_channel_metallicity, 'mass' (default),
+            'volume' or 'density_square'
+        center: center of the box, default None (box center)
+        background: if True (default) brightness tracks the column density; if
+            False the map is drawn at flat brightness, which shows Z in the
+            diffuse CGM that the density modulation would otherwise black out
+        snapshot_jet: optional snapshot whose jet tracer is drawn as a contour on
+            top of the map; reuses this method's slab_width/orientation/center/imsize
+        contour_weight: 'mass' (default, column mass-weighted tracer fraction in
+            [0,1]) or 'tracer' (column sum gasm*gasjet, can exceed 1)
+        contour_levels: levels passed to ax.contour, default [1e-5]; units match
+            contour_weight
+        contour_color: contour color, default 'lightpink'
+        t0: time offset for the title in Myr, default 0
+        savefig_file: filename to save the figure, default None (not saving)
+        """
+        _check_showbar(showbar)
+        BoxSize = self.BoxSize
+        if center is None:
+            center = self.center
+        if scalebar_size is None:
+            scalebar_size = _nice_scalebar_size(lbox)
+        if scalebar_label is None:
+            scalebar_label = f'{scalebar_size:g}'
+
+        z_low, z_up = range[0], range[1]
+
+        channels = get_channel_metallicity(self.fn, center=center, lbox=lbox,
+                                           slab_width=slab_width, imsize=imsize,
+                                           orientation=orientation, weight=weight)
+        # painted mass per pixel -> Msun/pc^2 (resolution independent)
+        channels[0] *= self._sigma_factor(lbox, imsize)
+        x = channels[0][channels[0] > 0]
+        vmin0, vmax0 = np.log10(np.percentile(x, 1)), np.log10(np.percentile(x, 99))
+        if vmin is None:
+            vmin = vmin0
+        if vmax is None:
+            vmax = vmax0
+
+        if background:
+            img = metalmap(color.NL(channels[1], range=(z_low, z_up)),
+                           color.NL(channels[0], range=(vmin, vmax)))
+        else:
+            cn0 = np.ones((imsize, imsize)) * 1e-6
+            img = metalmap(color.NL(channels[1], range=(z_low, z_up)),
+                           color.NL(cn0, range=(-7, -6)))
+
+        #-------- create cmaps:
+        density_array = 10 ** np.linspace(vmin, vmax, 100)
+        metal_array = 10 ** np.linspace(z_low, z_up, 100)
+        Density_cmap, Metal_cmap = np.meshgrid(density_array, metal_array, indexing='ij')
+        if background:
+            cmap_density_metal = metalmap(color.NL(Metal_cmap, range=(z_low, z_up)),
+                                          color.NL(Density_cmap, range=(vmin, vmax)))
+        else:
+            cmap_density_metal = metalmap(color.NL(Metal_cmap, range=(z_low, z_up)),
+                                          color.NL(np.ones_like(Density_cmap) * 1e-6,
+                                                   range=(-7, -6)))
+
+        #---------
+        if showbar == 'bottom':
+            f, axes = plt.subplots(2, 1, height_ratios=[0.93, 0.2], figsize=(5.2, 5 / 0.7))
+            f.subplots_adjust(hspace=0.3)
+            map_ax = axes[0]
+            axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
+            axes[0].set_title(self._time_title(t0), fontsize=18)
+            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            axes[0].set_xticks([]); axes[0].set_yticks([])
+
+            # as built: rows are density, cols are metallicity -> x=Z, y=Sigma
+            axes[1].imshow(cmap_density_metal,
+                           extent=[z_low, z_up, vmin, vmax], aspect=0.32, origin='lower')
+            axes[1].set_xlabel(r'$\log{Z}$ [$Z_\odot$]', labelpad=2)
+            axes[1].set_ylabel(r'$\log{\Sigma_{\rm gas}}$ ' + '\n' + r' [$M_\odot$ pc$^{-2}$])', labelpad=2)
+        elif showbar == 'right':
+            f, axes = plt.subplots(1, 2, figsize=(7, 5), width_ratios=[0.4, 0.1])
+            map_ax = axes[0]
+            axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
+            axes[0].set_title(self._time_title(t0), fontsize=18)
+            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            axes[0].set_xticks([]); axes[0].set_yticks([])
+
+            # transposed: rows become metallicity, cols density -> x=Sigma, y=Z
+            axes[1].imshow(np.transpose(cmap_density_metal, axes=(1, 0, 2)),
+                           extent=[vmin, vmax, z_low, z_up], aspect=4.1, origin='lower')
+            axes[1].set_ylabel(r'$\log{Z}$ [$Z_\odot$]', labelpad=4)
+            axes[1].set_xlabel(r'log ($\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$])', labelpad=2)
+            axes[1].yaxis.tick_right()
+            axes[1].yaxis.set_label_position('right')
+        elif showbar == 'none':
+            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            map_ax = ax
+            ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
+            ax.set_title(self._time_title(t0), fontsize=18)
+            add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+            ax.set_xticks([]); ax.set_yticks([])
+        elif showbar == 'blank':
+            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            map_ax = ax
+            ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
+            ax.set_xticks([]); ax.set_yticks([])
+
+        if snapshot_jet is not None:
+            _draw_jet_contour(map_ax, snapshot_jet, lbox, slab_width=slab_width,
+                              orientation=orientation, center=center, imsize=imsize,
+                              weight=contour_weight, levels=contour_levels,
+                              contour_color=contour_color)
+
+        if savefig_file is not None:
+            plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
+        if show == True:
+            plt.show()
+        else:
+            plt.close()
+        return f
+
     def overlap_sigma_velocity(self, lbox, slab_width=None, imsize=2000, orientation='xy', show=True,
                                 showbar='bottom', range=(0, 300), vmin=None, vmax=None,
                                 weight='density_square', center=None,

@@ -8,7 +8,7 @@ import pandas as pd
 import scipy as scp
 import h5py    # hdf5 format
 from pathlib import Path
-from .. import (unit_velocity, unit_time_in_megayr, PROTONMASS, BOLTZMANN, mu, GAMMA, get_time_from_snap, rho_to_numdensity, weighted_std)
+from .. import (unit_velocity, unit_time_in_megayr, PROTONMASS, BOLTZMANN, mu, GAMMA, ZSUN, get_time_from_snap, rho_to_numdensity, weighted_std)
 
 import matplotlib.pyplot as plt    ## plot stuff
 from matplotlib import animation
@@ -22,6 +22,7 @@ import matplotlib.font_manager as fm
 from gaepsi2 import painter
 from gaepsi2 import color
 from gaepsi2 import camera
+from .colormaps import ECLIPSE, EMBER, sub_colormap
 
 """ customize color maps """
 
@@ -52,6 +53,12 @@ jetmap = make_colormap('plasma')
 shockmap = make_colormap('autumn')
 sfrmap = make_colormap('rainbow')
 velmap = make_colormap('coolwarm')
+# CMasher's eclipse, vendored in colormaps.py. The two-channel maps use the
+# colormap for the field and the pixel brightness for the column density, so the
+# near-black bottom of the ramp gets darkened a second time in diffuse gas and
+# disappears; METALMAP_START drops that part. 0.0 = the full ramp.
+METALMAP_START = 0.25
+metalmap = sub_colormap(ECLIPSE, start=METALMAP_START)
 
 
 FloatType = np.float64

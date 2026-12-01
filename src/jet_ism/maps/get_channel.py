@@ -65,6 +65,70 @@ def get_channel_gas_rhotemp(file, center, lbox, slab_width=None,
     
     return channels
 
+def get_channel_metallicity(file, center, lbox, slab_width=None,
+                            imsize=2000, smlfac=1.0, orientation='xy',
+                            weight='mass', coords_override=None):
+    """
+    Get channels of the gas column density and the weighted metallicity.
+
+    Same painting pattern as get_channel_gas_rhotemp: the weight and the
+    weight*Z columns are painted and then divided. With the default
+    weight='mass' channels[1] is the column mass-weighted metallicity, i.e.
+    what a sightline through the slab averages to.
+
+    Input: file (filename, including directory)
+           center (3-vector, center of the box)
+           lbox (float, box length)
+           slab_width (float, projection depth, default is lbox)
+           imsize (int, image size, default is 2000)
+           smlfac (float, smoothing length factor, default is 1.0)
+           orientation (string, projection of 'xy','yz','xz', default is 'xy')
+           weight (string, 'mass', 'volume' or 'density_square', default 'mass')
+           coords_override ((N,3) array, optional): pre-rotated PartType0 coords used
+               for the slab/projection cut instead of the raw Coordinates field.
+               Pass disk-aligned coords for face-on/edge-on views.
+    Output: channels (2, imsize, imsize), channels[0]: column density (mass per
+            pixel, as elsewhere), channels[1]: weighted metallicity in ZSUN.
+            Empty pixels get Z = 0.
+    """
+    if slab_width is None:
+        slab_width = lbox
+
+    part = h5py.File(file, 'r')
+    mask, gaspos = cut(part['PartType0'], center, lbox, slab_width, orientation,
+                       coords_override=coords_override)
+    print("num gas:", len(gaspos))
+
+    gasm = part['PartType0/Masses'][:][mask]
+    gasdens = part['PartType0/Density'][:][mask]
+    gasvol = gasm / gasdens
+    gasZ = part['PartType0/GFM_Metallicity'][:][mask] / ZSUN
+    gassl = smlfac * (gasvol ** (1 / 3))
+
+    p_resolution = lbox / imsize
+    psml = gassl / p_resolution
+    psml[psml < 1] = 1
+
+    if weight == 'mass':
+        w = gasm
+    elif weight == 'volume':
+        w = gasvol
+    elif weight == 'density_square':
+        w = gasvol * gasdens * gasdens
+    else:
+        raise NotImplementedError(f"weight {weight!r} not supported")
+
+    #---------------------------------------
+    gasdev = pos2device(gaspos, lbox, slab_width, imsize, orientation)
+    painted = paint_multires(gasdev, psml, [gasm, w, w * gasZ], (imsize, imsize), nproc=8)
+    channels = np.zeros((2, imsize, imsize), dtype=painted.dtype)
+    channels[0] = painted[0]
+    good = painted[1] > 0
+    channels[1][good] = painted[2][good] / painted[1][good]
+
+    return channels
+
+
 def get_channel_jet_tracer(file, center, lbox, slab_width=None, jetcolumn=-1,
                            imsize=2000, smlfac=1.0, orientation='xy', weight='tracer',
                            coords_override=None):
