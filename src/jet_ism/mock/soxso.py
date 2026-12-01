@@ -6,10 +6,15 @@ from astropy.io import fits
 from pathlib import Path, PurePath
 from tqdm.auto import tqdm
 
+from soxs.events.utils import wcs_from_header
 from soxs.instrument_registry import instrument_registry
 from soxs.utils import create_region, get_rot_mat, mylog, parse_value
 
-coord_types = {"sky": ("X", "Y", 2, 3), "det": ("DETX", "DETY", 6, 7)}
+coord_types = {
+    "sky": ("X", "Y", 2, 3),
+    "det": ("DETX", "DETY", 6, 7),
+    "sky_orig": ("RA_ORIG", "DEC_ORIG", 2, 3),
+}
 
 def make_image(
     evt_file,
@@ -28,21 +33,24 @@ def make_image(
 
     Parameters
     ----------
-    evt_file : string
-        The name of the input event file to read.
+    evt_file : string or :class:`~astropy.io.fits.HDUList`
+        The name of the input event file to read, or an HDUList
+        object.
     coord_type : string, optional
         The type of coordinate to bin into an image.
-        Can be "sky" or "det". Default: "sky"
+        Can be "sky", "det", or "sky_orig" (the original sky positions
+        of the photons before PSF scattering, dithering, and pixelization;
+        only in event files made with SOXS >= 5.3). Default: "sky"
     emin : float, (value, unit) tuple, or :class:`~astropy.units.Quantity`, optional
         The minimum energy of the photons to put in the image, in keV.
     emax : float, (value, unit) tuple, or :class:`~astropy.units.Quantity`, optional
         The maximum energy of the photons to put in the image, in keV.
     tmin : float, (value, unit) tuple, or :class:`~astropy.units.Quantity`, optional
-        The minimum energy of the events to be included, in seconds.
-        Default is the earliest time available.
+        The minimum time of the events to be included, in seconds.
+        Default: 0
     tmax : float, (value, unit) tuple, or :class:`~astropy.units.Quantity`, optional
-        The maximum energy of the events to be included, in seconds.
-        Default is the latest time available.
+        The maximum time of the events to be included, in seconds.
+        Default: the exposure time of the event file
     bands : list of tuples, optional
         A list of energy bands to restrict the counts used to make the
         image, in the form of [(emin1, emax1), (emin2, emax2), ...].
@@ -74,21 +82,26 @@ def make_image(
         else:
             emax = parse_value(emax, "keV")
         emax *= 1000.0
-    if tmin is None:
-        tmin = -np.inf
-    else:
-        tmin = parse_value(tmin, "s")
-    if tmax is None:
-        tmax = np.inf
-    else:
-        tmax = parse_value(tmax, "s")
     if coord_type == "det" and reblock != 1:
         raise RuntimeError(
             "Reblocking images is not supported for detector coordinates!"
         )
-    with fits.open(evt_file) as f:
-        e = f["EVENTS"].data["ENERGY"]
-        t = f["EVENTS"].data["TIME"]
+    if isinstance(evt_file, fits.HDUList):
+        hdul, close_file = evt_file, False
+    else:
+        hdul, close_file = fits.open(evt_file), True
+    try:
+        ehdu = hdul["EVENTS"]
+        e = ehdu.data["ENERGY"]
+        t = ehdu.data["TIME"]
+        if tmin is None:
+            tmin = 0.0
+        else:
+            tmin = parse_value(tmin, "s")
+        if tmax is None:
+            tmax = ehdu.header["EXPOSURE"]
+        else:
+            tmax = parse_value(tmax, "s")
         if bands is not None:
             idxs = False
             for band in bands:
@@ -97,32 +110,36 @@ def make_image(
             idxs = np.logical_and(e > emin, e < emax)
         idxs &= np.logical_and(t > tmin, t < tmax)
         xcoord, ycoord, xcol, ycol = coord_types[coord_type]
-        x = f["EVENTS"].data[xcoord][idxs]
-        y = f["EVENTS"].data[ycoord][idxs]
-        exp_time = f["EVENTS"].header["EXPOSURE"]
+        x = ehdu.data[xcoord][idxs]
+        y = ehdu.data[ycoord][idxs]
+        if coord_type == "sky_orig":
+            w = wcs_from_header(ehdu.header)
+            x, y = w.wcs_world2pix(x, y, 1)
 
-        xmin_evt = f["EVENTS"].header[f"TLMIN{xcol}"]
-        ymin_evt = f["EVENTS"].header[f"TLMIN{ycol}"]
-        xmax_evt = f["EVENTS"].header[f"TLMAX{xcol}"]
-        ymax_evt = f["EVENTS"].header[f"TLMAX{ycol}"]
+        xmin_evt = ehdu.header[f"TLMIN{xcol}"]
+        ymin_evt = ehdu.header[f"TLMIN{ycol}"]
+        xmax_evt = ehdu.header[f"TLMAX{xcol}"]
+        ymax_evt = ehdu.header[f"TLMAX{ycol}"]
 
-        centerx = xmin_evt + (xmax_evt - xmin_evt) / 2
-        centery = xmin_evt + (ymax_evt - ymin_evt) / 2
+        if coord_type.startswith("sky"):
+            xctr = ehdu.header[f"TCRVL{xcol}"]
+            yctr = ehdu.header[f"TCRVL{ycol}"]
+            xdel = ehdu.header[f"TCDLT{xcol}"] * reblock
+            ydel = ehdu.header[f"TCDLT{ycol}"] * reblock
+    finally:
+        if close_file:
+            hdul.close()
 
-        xmin = xmin_evt + int((centerx - xmin_evt) * (1 - zoomin))
-        ymin = ymin_evt + int((centery - ymin_evt) * (1 - zoomin))
-        xmax = centerx + int((xmax_evt - centerx) * zoomin)
-        ymax = centery + int((ymax_evt - centery) * zoomin)
-        
-        if coord_type == "sky":
-            xctr = f["EVENTS"].header[f"TCRVL{xcol}"]
-            yctr = f["EVENTS"].header[f"TCRVL{ycol}"]
-            xdel = f["EVENTS"].header[f"TCDLT{xcol}"] * reblock
-            ydel = f["EVENTS"].header[f"TCDLT{ycol}"] * reblock
+    centerx = xmin_evt + (xmax_evt - xmin_evt) / 2
+    centery = ymin_evt + (ymax_evt - ymin_evt) / 2
+
+    xmin = xmin_evt + int((centerx - xmin_evt) * (1 - zoomin))
+    ymin = ymin_evt + int((centery - ymin_evt) * (1 - zoomin))
+    xmax = centerx + int((xmax_evt - centerx) * zoomin)
+    ymax = centery + int((ymax_evt - centery) * zoomin)
 
     nx = int(int(xmax - xmin) // reblock)
     ny = int(int(ymax - ymin) // reblock)
-    print(xmin, centerx, xmax, xmin_evt, xmax_evt)
 
     xbins = np.linspace(xmin, xmax, nx + 1, endpoint=True)
     ybins = np.linspace(ymin, ymax, ny + 1, endpoint=True)
@@ -148,7 +165,7 @@ def make_image(
 
     hdu = fits.PrimaryHDU(H.T)
 
-    if coord_type == "sky":
+    if coord_type.startswith("sky"):
         hdu.header["MTYPE1"] = "EQPOS"
         hdu.header["MFORM1"] = "RA,DEC"
         hdu.header["CTYPE1"] = "RA---TAN"
@@ -165,7 +182,14 @@ def make_image(
         hdu.header["CUNIT1"] = "pixel"
         hdu.header["CUNIT2"] = "pixel"
 
-    hdu.header["EXPOSURE"] = exp_time
+    # energy limits in eV, as in SOXS >= 5
+    if bands is not None:
+        hdu.header["ENERGYLO"] = min(b[0] for b in bands)
+        hdu.header["ENERGYHI"] = max(b[1] for b in bands)
+    else:
+        hdu.header["ENERGYLO"] = emin
+        hdu.header["ENERGYHI"] = emax
+    hdu.header["EXPOSURE"] = tmax - tmin
     hdu.name = "IMAGE"
     return hdu
 
@@ -180,7 +204,7 @@ def write_image(
     bands=None,
     overwrite=False,
     expmap_file=None,
-    reblock=1,    
+    reblock=1,
     zoomin=1
 ):
     r"""
@@ -189,23 +213,26 @@ def write_image(
 
     Parameters
     ----------
-    evt_file : string
-        The name of the input event file to read.
+    evt_file : string or :class:`~astropy.io.fits.HDUList`
+        The name of the input event file to read, or an HDUList
+        object.
     out_file : string
         The name of the image file to write.
     coord_type : string, optional
         The type of coordinate to bin into an image.
-        Can be "sky" or "det". Default: "sky"
+        Can be "sky", "det", or "sky_orig" (the original sky positions
+        of the photons before PSF scattering, dithering, and pixelization;
+        only in event files made with SOXS >= 5.3). Default: "sky"
     emin : float, (value, unit) tuple, or :class:`~astropy.units.Quantity`, optional
         The minimum energy of the photons to put in the image, in keV.
     emax : float, (value, unit) tuple, or :class:`~astropy.units.Quantity`, optional
         The maximum energy of the photons to put in the image, in keV.
     tmin : float, (value, unit) tuple, or :class:`~astropy.units.Quantity`, optional
-        The minimum energy of the events to be included, in seconds.
-        Default is the earliest time available.
+        The minimum time of the events to be included, in seconds.
+        Default: 0
     tmax : float, (value, unit) tuple, or :class:`~astropy.units.Quantity`, optional
-        The maximum energy of the events to be included, in seconds.
-        Default is the latest time available.
+        The maximum time of the events to be included, in seconds.
+        Default: the exposure time of the event file
     bands : list of tuples, optional
         A list of energy bands to restrict the counts used to make the
         image, in the form of [(emin1, emax1), (emin2, emax2), ...].
@@ -233,7 +260,7 @@ def write_image(
         tmax=tmax,
         bands=bands,
         expmap_file=expmap_file,
-        reblock=reblock, 
+        reblock=reblock,
         zoomin=zoomin
     )
     hdu.writeto(out_file, overwrite=overwrite)
@@ -251,7 +278,8 @@ def plot_image(
     figsize=(10, 10),
     cmap=None,
     cbar_value='photon-counts',
-    background='white'
+    background='white',
+    smoothing_kernel=None
 ):
     """
     Plot a FITS image created by SOXS using Matplotlib.
@@ -288,6 +316,12 @@ def plot_image(
         colormap will be used.
     cbar_value: str optional
         The value for a colorbar. Either 'photon-counts' or 'surface-brightness'
+    background : str, optional
+        'white' or 'dark': colour scheme of ticks, labels and text.
+        Note that this updates the global matplotlib rcParams.
+    smoothing_kernel : :class:`~astropy.convolution.Kernel2D`, optional
+        A kernel to smooth the image with before plotting, e.g.
+        ``Gaussian2DKernel(0.75)``. Default: None
 
     Returns
     -------
@@ -295,6 +329,7 @@ def plot_image(
     :class:`~matplotlib.axes.Axes` objects.
     """
     import matplotlib.pyplot as plt
+    from astropy.convolution import Kernel2D, convolve
     from astropy.visualization.wcsaxes import WCSAxes
     from astropy.wcs.utils import proj_plane_pixel_scales
     from matplotlib.colors import LogNorm, Normalize, PowerNorm
@@ -324,9 +359,9 @@ def plot_image(
               "text.color" : "black",
         #       "figure.facecolor" : '2F366E'}
               "figure.facecolor" : 'none'}
-    
+
     plt.rcParams.update(params)
-        
+
     with fits.open(img_file) as f:
         hdu = f[hdu]
         w = wcs.WCS(hdu.header)
@@ -341,14 +376,22 @@ def plot_image(
         else:
             dx_pix = width / pix_scale[0]
             dy_pix = width / pix_scale[1]
+        img_data = hdu.data
+        if smoothing_kernel is not None:
+            if not isinstance(smoothing_kernel, Kernel2D):
+                raise RuntimeError(
+                    "The 'smoothing_kernel' keyword argument must be an "
+                    "astropy.convolution.Kernel2D subclass!"
+                )
+            img_data = convolve(img_data, smoothing_kernel)
         fig = plt.figure(figsize=figsize)
         ax = WCSAxes(fig, [0.15, 0.1, 0.8, 0.8], wcs=w)
         fig.add_axes(ax)
         #print(pix_scale)
         if cbar_value == 'photon-counts':
-            im = ax.imshow(hdu.data, norm=norm, cmap=cmap, extent=(center[0] - 0.5 * dx_pix, center[0] + 0.5 * dx_pix, center[1] - 0.5 * dy_pix, center[1] + 0.5 * dy_pix))
+            im = ax.imshow(img_data, norm=norm, cmap=cmap, extent=(center[0] - 0.5 * dx_pix, center[0] + 0.5 * dx_pix, center[1] - 0.5 * dy_pix, center[1] + 0.5 * dy_pix))
         elif cbar_value == 'surface-brightness':
-            im = ax.imshow(hdu.data / pix_scale[0] / pix_scale[1] / 3600**2, norm=norm, cmap=cmap, )        
+            im = ax.imshow(img_data / pix_scale[0] / pix_scale[1] / 3600**2, norm=norm, cmap=cmap, )
         ax.set_xlim(center[0] - 0.5 * dx_pix, center[0] + 0.5 * dx_pix)
         ax.set_ylim(center[1] - 0.5 * dy_pix, center[1] + 0.5 * dy_pix)
         ax.set_facecolor(facecolor)

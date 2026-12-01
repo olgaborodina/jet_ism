@@ -196,7 +196,7 @@ class slice_snapshot:
             add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
-            axes[1].imshow(cmap_density_temperature, extent=[tmin, tmax, vmax, vmin], aspect=0.32)
+            axes[1].imshow(cmap_density_temperature, extent=[tmin, tmax, vmin, vmax], aspect=0.32, origin='lower')
             axes[1].set_xlabel(r'log $T$ [K]', labelpad=2)
             axes[1].set_ylabel(r'log $n$ [cm$^{-3}$]', labelpad=2)
         elif showbar == 'right':
@@ -207,7 +207,7 @@ class slice_snapshot:
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(np.transpose(cmap_density_temperature, axes=(1, 0, 2)),
-                           extent=[vmin, vmax, tmax, tmin], aspect=4.1)
+                           extent=[vmin, vmax, tmin, tmax], aspect=4.1, origin='lower')
             axes[1].set_ylabel('log T [K]', labelpad=4)
             axes[1].set_xlabel(r'log n [cm$^{-3}$]', labelpad=2)
             axes[1].yaxis.tick_right()
@@ -330,13 +330,13 @@ class slice_snapshot:
             add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
-            axes[1].imshow(np.transpose(cbar_jet, axes=(1, 0, 2)), extent=[jmin, jmax, jmax, jmin], aspect=18)
+            axes[1].imshow(np.transpose(cbar_jet, axes=(1, 0, 2)), extent=[jmin, jmax, jmin, jmax], aspect=18, origin='lower')
             axes[1].set_ylabel(r'$\log X_\mathrm{jet}$', labelpad=2)
             axes[1].set_xticks([])
             axes[1].yaxis.tick_right()
             axes[1].yaxis.set_label_position('right')
 
-            axes[2].imshow(np.transpose(cbar_density, axes=(1, 0, 2)), extent=[vmin, vmax, vmax, vmin], aspect=18)
+            axes[2].imshow(np.transpose(cbar_density, axes=(1, 0, 2)), extent=[vmin, vmax, vmin, vmax], aspect=18, origin='lower')
             axes[2].set_ylabel(r'log $n$ [cm$^{-3}$]', labelpad=2)
             axes[2].set_xticks([])
             axes[2].yaxis.tick_right()
@@ -425,7 +425,7 @@ class slice_snapshot:
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(np.transpose(cbar_p, axes=(1, 0, 2)),
-                           extent=[pmin, pmax, pmax, pmin], aspect='auto')
+                           extent=[pmin, pmax, pmin, pmax], aspect='auto', origin='lower')
             axes[1].set_ylabel(r'log $P$ [dyn cm$^{-2}$]', labelpad=4)
             axes[1].set_xticks([])
             axes[1].yaxis.tick_right()
@@ -565,7 +565,7 @@ class slice_snapshot:
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(np.transpose(cbar_sv, axes=(1, 0, 2)),
-                           extent=[sv_low, sv_up, sv_up, sv_low], aspect='auto')
+                           extent=[sv_low, sv_up, sv_low, sv_up], aspect='auto', origin='lower')
             axes[1].set_ylabel(r'$\sigma_v$ [km s$^{-1}$]', labelpad=4)
             axes[1].set_xticks([])
             axes[1].yaxis.tick_right()

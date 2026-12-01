@@ -152,7 +152,7 @@ def t_histogram_gif(figures_directory, timestep=4):
     _make_gif(ifilename, ofilename, timestep)
 
 
-def phase_diagram(output_directory, snapshot_number, approach='local', primordial=True, molecular=False, xmin=-3, xmax=8, ymin=0, ymax=9, vmin=1e-5, vmax=0.3e0, savefig=False, mask=None, title_suffix=''):
+def phase_diagram(output_directory, snapshot_number, approach='local', primordial=True, molecular=False, xmin=-3, xmax=8, ymin=0, ymax=9, vmin=1e-5, vmax=0.3e0, savefig=False, mask=None, title_suffix='', cmap='viridis'):
     """
     Plot the phase diagram for the given snapshot number and in a given output directory
     Input: output_directory (string, location of the output files)
@@ -193,7 +193,7 @@ def phase_diagram(output_directory, snapshot_number, approach='local', primordia
         temperatures = temperatures[mask]
 
     h = ax.hist2d(np.log10(densities), np.log10(temperatures), weights=masses,
-                  bins=[density_bins, temperature_bins], density=True, norm=mpl.colors.LogNorm(vmin, vmax))
+                  bins=[density_bins, temperature_bins], density=True, norm=mpl.colors.LogNorm(vmin, vmax), cmap=cmap)
 
     ax.set_xlabel(r'log $n_H$')
     ax.set_ylabel('log T')

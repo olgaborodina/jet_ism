@@ -16,7 +16,7 @@ def weighted_percentile(data, weights, perc):
     """
     ix = np.argsort(data)
     data = data[ix] # sort data
-    weights = weights[ix] # sort weights
+    weights = np.asarray(weights, dtype=np.float64)[ix] # sort weights; float64 so cumsum does not stall on ~1e8 float32 cells
     cdf = (np.cumsum(weights) - 0.5 * weights) / np.sum(weights) # 'like' a CDF function
     return np.interp(perc, cdf, data)
 

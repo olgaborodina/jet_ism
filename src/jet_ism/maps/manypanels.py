@@ -213,7 +213,7 @@ class snapshot2:
             for ax in axes[1:, -1]:
                 ax.remove()
             axbig = f.add_subplot(gs[1:, -1])
-            axbig.imshow(cmap_density_temperature, extent=[t_low, t_up, vmax, vmin], aspect=0.4)
+            axbig.imshow(cmap_density_temperature, extent=[t_low, t_up, vmin, vmax], aspect=0.4, origin='lower')
             axbig.set_xlim(t_low, t_up)
             axbig.set_xlabel(r'$\log T$ [K]', labelpad=2, fontsize=13)
             axbig.set_ylabel(r'log $\Sigma_{\rm gas}$ ' + '\n' + r' [$M_\odot$ pc$^{-2}$]', labelpad=2, fontsize=13)
@@ -231,16 +231,19 @@ class snapshot2:
                     ax.set_title(self._time_title(t0), fontsize=15)
                 add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
                 ax.set_xticks([]); ax.set_yticks([])
-            axes[0].imshow(np.transpose(cmap_jet, axes=(1,0,2)), extent=[jmax, jmin, jmax, jmin], aspect=18)
+            # origin='lower' with an ascending y-extent so the bar reads low at the
+            # bottom, high at the top; extent=[.., jmax, jmin] alone inverts the axis
+            axes[0].imshow(np.transpose(cmap_jet, axes=(1,0,2)), extent=[jmin, jmax, jmin, jmax],
+                           origin='lower', aspect=18)
             axes[0].set_ylabel('log (jet tracer)', labelpad=2)
             axes[0].set_xticklabels([])
             axes[3].set_yticks([])
-            axes[1].imshow(np.transpose(cmap_density, axes=(1,0,2)), extent=[vmax, vmin, vmax, vmin], aspect=18)
+            axes[1].imshow(np.transpose(cmap_density, axes=(1,0,2)), extent=[vmin, vmax, vmin, vmax], aspect=18, origin='lower')
             axes[1].set_xticklabels([])
             axes[1].set_xticks([])
             axes[1].set_ylabel(r'log ($\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$])', labelpad=2)
 
-            axes[4].imshow(np.transpose(cmap_density_temperature, axes=(1,0,2)), extent=[vmin, vmax, t_up, t_low], aspect=4.3)
+            axes[4].imshow(np.transpose(cmap_density_temperature, axes=(1,0,2)), extent=[vmin, vmax, t_low, t_up], aspect=4.3, origin='lower')
             axes[4].set_ylabel('log (temperature [K])', labelpad=4)
             axes[4].set_xlabel(r'log ($\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$])', labelpad=2)
             axes[4].yaxis.tick_right()
@@ -366,7 +369,7 @@ class snapshot2:
                 ax.remove()
             axbig = f.add_subplot(gs[1, :])
             axbig.imshow(np.transpose(cmap_density_temperature, axes=(1, 0, 2)),
-                          extent=[vmin, vmax, t_up, t_low], aspect=0.55)
+                          extent=[vmin, vmax, t_low, t_up], aspect=0.55, origin='lower')
             axbig.set_xlabel(r'$\log\,\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$]', fontsize=13)
             axbig.set_ylabel(r'$\log\,T$ [K]', fontsize=13)
 
@@ -384,7 +387,7 @@ class snapshot2:
                 add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
                 ax.set_xticks([]); ax.set_yticks([])
             axes[2].imshow(np.transpose(cmap_density_temperature, axes=(1, 0, 2)),
-                            extent=[vmin, vmax, t_up, t_low], aspect=4.1)
+                            extent=[vmin, vmax, t_low, t_up], aspect=4.1, origin='lower')
             axes[2].set_ylabel(r'$\log\,T$ [K]', labelpad=4)
             axes[2].set_xlabel(r'$\log\,\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$]', labelpad=2)
             axes[2].yaxis.tick_right()
@@ -498,7 +501,7 @@ class snapshot2:
         for ch_gas, ch_rn in ((ch_face, rn_face), (ch_edge, rn_edge)):
             img_dens = color.CoolWarm(color.NL(cn1, range=(t_low, t_up)),
                                        color.NL(ch_gas[0], range=(vmin, vmax)))
-            img_rn = sfrmap(color.NL(ch_rn[1], range=(rmin, rmax)),
+            img_rn = randommap(color.NL(ch_rn[1], range=(rmin, rmax)),
                              color.NL(cn0, range=(-7, -6)))
             scale = color.NL(ch_rn[1], range=(rmin, rmax))
             fields.append(overlay(img_dens, img_rn, 2 * np.nan_to_num(scale)))
@@ -507,7 +510,7 @@ class snapshot2:
         density_array = 10 ** np.linspace(vmin, vmax, 100)
         r_array = 10 ** np.linspace(rmin, rmax, 100)
         Density_cmap, R_cmap = np.meshgrid(density_array, r_array, indexing='ij')
-        cbar_random = sfrmap(color.NL(R_cmap, range=(rmin, rmax)),
+        cbar_random = randommap(color.NL(R_cmap, range=(rmin, rmax)),
                               color.NL(np.ones_like(Density_cmap) * 1e-6, range=(-7, -6)))
         cbar_density = color.CoolWarm(
             color.NL(np.ones_like(Density_cmap) * 1e4, range=(t_low, t_up)),
@@ -547,11 +550,11 @@ class snapshot2:
             f.subplots_adjust(wspace=0.3)
             _draw_panels(axes)
             axes[2].imshow(np.transpose(cbar_random, axes=(1, 0, 2)),
-                            extent=[rmin, rmax, rmax, rmin], aspect=6.5)
+                            extent=[rmin, rmax, rmin, rmax], aspect=6.5, origin='lower')
             axes[2].set_ylabel(r'log random', labelpad=4)
             axes[2].set_xticks([])
             axes[3].imshow(np.transpose(cbar_density, axes=(1, 0, 2)),
-                            extent=[vmin, vmax, vmax, vmin], aspect=6.5)
+                            extent=[vmin, vmax, vmin, vmax], aspect=6.5, origin='lower')
             axes[3].set_ylabel(r'log $\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$]', labelpad=4)
             axes[3].set_xticks([])
             axes[3].yaxis.tick_right()
@@ -726,12 +729,12 @@ class snapshot2:
                 ax.set_xticks([]); ax.set_yticks([])
 
             axes[2].imshow(np.transpose(cbar_sv, axes=(1, 0, 2)),
-                           extent=[sv_low, sv_up, sv_up, sv_low], aspect='auto')
+                           extent=[sv_low, sv_up, sv_low, sv_up], aspect='auto', origin='lower')
             axes[2].set_ylabel(r'$\sigma_v$ [km s$^{-1}$]', labelpad=4)
             axes[2].set_xticks([])
             axes[2].yaxis.tick_right(); axes[2].yaxis.set_label_position('right')
             axes[3].imshow(np.transpose(cbar_vl, axes=(1, 0, 2)),
-                           extent=[v_low, v_up, v_up, v_low], aspect='auto')
+                           extent=[v_low, v_up, v_low, v_up], aspect='auto', origin='lower')
             axes[3].set_ylabel(r'$\langle v_\mathrm{los}\rangle$ [km s$^{-1}$]', labelpad=4)
             axes[3].set_xticks([])
             axes[3].yaxis.tick_right(); axes[3].yaxis.set_label_position('right')

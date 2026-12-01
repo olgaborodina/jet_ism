@@ -1,7 +1,7 @@
 from .. import (unit_velocity, unit_length, unit_mass, unit_time_in_megayr, PROTONMASS, BOLTZMANN, mu, GAMMA, get_time_from_snap, get_time_title, rho_to_numdensity, megayear, get_center_vec, TEMP_HOT_MIN)
 from .base import *
 from .base import _nice_scalebar_size, _check_showbar, SHOWBAR_OPTIONS
-from .base import surface_density_factor
+from .base import surface_density_factor, sfr_surface_density_factor
 from ..gas.general import *
 from .get_channel import *
 
@@ -142,13 +142,13 @@ class snapshot:
             add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
-            axes[1].imshow(np.transpose(cbar_jet, axes=(1, 0, 2)), extent=[jmin, jmax, jmax, jmin], aspect=18)
+            axes[1].imshow(np.transpose(cbar_jet, axes=(1, 0, 2)), extent=[jmin, jmax, jmin, jmax], aspect=18, origin='lower')
             axes[1].set_ylabel(r'$\log X_\mathrm{jet}$', labelpad=2)
             axes[1].set_xticks([])
             axes[1].yaxis.tick_right()
             axes[1].yaxis.set_label_position('right')
 
-            axes[2].imshow(np.transpose(cbar_density, axes=(1, 0, 2)), extent=[vmin, vmax, vmax, vmin], aspect=18)
+            axes[2].imshow(np.transpose(cbar_density, axes=(1, 0, 2)), extent=[vmin, vmax, vmin, vmax], aspect=18, origin='lower')
             axes[2].set_ylabel(r'log $\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$]', labelpad=2)
             axes[2].set_xticks([])
             axes[2].yaxis.tick_right()
@@ -252,7 +252,7 @@ class snapshot:
             add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
-            axes[1].imshow(np.transpose(cbar_shock, axes=(1, 0, 2)), extent=[smin, smax, smax, smin], aspect=4.1)
+            axes[1].imshow(np.transpose(cbar_shock, axes=(1, 0, 2)), extent=[smin, smax, smin, smax], aspect=4.1, origin='lower')
             axes[1].set_ylabel(r'log shock dissipation', labelpad=4)
             axes[1].set_xticks([])
             axes[1].yaxis.tick_right()
@@ -368,7 +368,7 @@ class snapshot:
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(np.transpose(cbar_ss, axes=(1, 0, 2)),
-                           extent=[ss_low, ss_up, ss_up, ss_low], aspect='auto')
+                           extent=[ss_low, ss_up, ss_low, ss_up], aspect='auto', origin='lower')
             axes[1].set_ylabel(r'sound speed cm/s', labelpad=4)
             axes[1].set_xticks([])
             axes[1].yaxis.tick_right()
@@ -458,7 +458,7 @@ class snapshot:
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(np.transpose(cbar_p, axes=(1, 0, 2)),
-                           extent=[pmin, pmax, pmax, pmin], aspect='auto')
+                           extent=[pmin, pmax, pmin, pmax], aspect='auto', origin='lower')
             axes[1].set_ylabel(r'log $P$ [dyn cm$^{-2}$]', labelpad=4)
             axes[1].set_xticks([])
             axes[1].yaxis.tick_right()
@@ -636,7 +636,7 @@ class snapshot:
             add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
-            axes[1].imshow(cmap_density_temperature, extent=[t_low, t_up, vmax, vmin], aspect=0.32)
+            axes[1].imshow(cmap_density_temperature, extent=[t_low, t_up, vmin, vmax], aspect=0.32, origin='lower')
             axes[1].set_xlabel(r'log $T$ [K]', labelpad=2)
             axes[1].set_ylabel(r'$\log{\Sigma_{\rm gas}}$ ' + '\n' + r' [$M_\odot$ pc$^{-2}$])', labelpad=2)
         elif showbar=='right':
@@ -901,7 +901,7 @@ class snapshot:
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(np.transpose(cbar_sv, axes=(1, 0, 2)),
-                           extent=[sv_low, sv_up, sv_up, sv_low], aspect='auto')
+                           extent=[sv_low, sv_up, sv_low, sv_up], aspect='auto', origin='lower')
             axes[1].set_ylabel(r'$\sigma_v$ [km s$^{-1}$]', labelpad=4)
             axes[1].set_xticks([])
             axes[1].yaxis.tick_right()
@@ -1038,7 +1038,7 @@ class snapshot:
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(np.transpose(cbar_sv, axes=(1, 0, 2)),
-                           extent=[sv_low, sv_up, sv_up, sv_low], aspect='auto')
+                           extent=[sv_low, sv_up, sv_low, sv_up], aspect='auto', origin='lower')
             axes[1].set_ylabel(r'$\sigma_v$ [km s$^{-1}$]', labelpad=4)
             axes[1].set_xticks([])
             axes[1].yaxis.tick_right()
@@ -1072,10 +1072,30 @@ class snapshot:
 
 
     def overlap_sfr(self, lbox, slab_width=None, imsize=2000, orientation='xy', showbar='bottom',
-                    show=True, range=(-5, 0), vmin=None, vmax=None, weight='sfr', center=None,
+                    show=True, range=(-3, 1), vmin=None, vmax=None, weight='sfr', center=None,
                     t0=0, scalebar_size=None, scalebar_label=None, savefig_file=None):
         """
-        plot SFR map overlaid on top of gas density+temp map
+        plot the star formation rate surface density on top of a gas density map.
+
+        Drawn as an alpha overlay, unlike overlap_metallicity: star formation is
+        sparse -- 99.8 % of gas cells have StarFormationRate exactly 0 -- so the
+        overlay alpha is ~0 over almost the whole frame (median 15/255, 95 % of
+        pixels below 30) and the density background shows through everywhere
+        except where stars are actually forming. That is the case the overlay
+        idiom is for.
+
+        With weight='sfr' the map is Sigma_SFR in Msun/yr/kpc^2, converted from
+        the painted per-pixel SFR by maps.base.sfr_surface_density_factor, so the
+        colour range means the same thing at any imsize and can be read against
+        published Kennicutt-Schmidt values.
+
+        Resolution caveat: the painter clamps the smoothing length at one pixel,
+        and the SMUGGLE star-forming cells are ~7 pc across, so they land in a
+        single pixel at any practical imsize and the brightest pixels keep
+        climbing with imsize (~30x in peak between imsize 125 and 2000 over a
+        30 kpc box). The body of the map is stable -- the 99th percentile moves
+        by under a factor 2 over the same range -- so read the colours, not the
+        peak, and keep imsize fixed when comparing panels.
 
         Parameters
         ----------
@@ -1085,9 +1105,13 @@ class snapshot:
         imsize: Npixel of the image
         showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
         show: whether to show the plot, boolean, default True
-        range: color range for the SFR map in log scale, default (-5,0)
+        range: log10 color range for Sigma_SFR in Msun/yr/kpc^2, default (-3, 1).
+            With weight='mass' the quantity is instead the mass-weighted mean
+            per-cell SFR and this range does not apply.
         vmin, vmax: color range for the density map in log scale, default None (1 and 99 percentiles)
-        weight: weighting for the SFR map, 'mass' or 'sfr', default 'sfr'
+        weight: weighting for the SFR map, 'sfr' (default, gives Sigma_SFR) or
+            'mass' (mass-weighted mean of the per-cell StarFormationRate, which
+            is not a surface density and is left unconverted)
         t0: time offset for the title in Myr, default 0
         """
         _check_showbar(showbar)
@@ -1120,6 +1144,9 @@ class snapshot:
         # SFR
         channels = get_channel_sfr(self.fn, center=center, lbox=lbox, slab_width=slab_width,
                                           imsize=imsize, sfrcolumn=-1, orientation=orientation, weight=weight)
+        if weight == 'sfr':
+            # painted SFR per pixel -> Msun/yr/kpc^2 (resolution independent)
+            channels[1] *= sfr_surface_density_factor(self.UnitLength, lbox, imsize)
         img2 = sfrmap(color.NL(channels[1], range=(smin, smax)), color.NL(cn0, range=(-7, -6)))
 
         scale = color.NL(channels[1], range=(smin, smax))
@@ -1141,7 +1168,7 @@ class snapshot:
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(cbar_sfr, extent=[smin, smax, smin, smax], aspect=0.32)
-            axes[1].set_xlabel(r'log SFR', labelpad=2)
+            axes[1].set_xlabel(r'$\log\Sigma_{\rm SFR}$ [$M_\odot$ yr$^{-1}$ kpc$^{-2}$]', labelpad=2)
             axes[1].set_yticks([])
         elif showbar == 'right':
             f, axes = plt.subplots(1, 2, figsize=(7, 5), width_ratios=[0.4, 0.1])
@@ -1150,8 +1177,8 @@ class snapshot:
             add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
-            axes[1].imshow(np.transpose(cbar_sfr, axes=(1, 0, 2)), extent=[smin, smax, smax, smin], aspect=4.1)
-            axes[1].set_ylabel(r'log SFR', labelpad=4)
+            axes[1].imshow(np.transpose(cbar_sfr, axes=(1, 0, 2)), extent=[smin, smax, smin, smax], aspect=4.1, origin='lower')
+            axes[1].set_ylabel(r'$\log\Sigma_{\rm SFR}$ [$M_\odot$ yr$^{-1}$ kpc$^{-2}$]', labelpad=4)
             axes[1].set_xticks([])
             axes[1].yaxis.tick_right()
             axes[1].yaxis.set_label_position('right')
@@ -1224,7 +1251,7 @@ class snapshot:
         # random field
         channels = get_channel_random(self.fn, mask_random, center=center, lbox=lbox, slab_width=slab_width,
                                           imsize=imsize, orientation=orientation)
-        img2 = sfrmap(color.NL(channels[1], range=(rmin, rmax)), color.NL(cn0, range=(-7, -6)))
+        img2 = randommap(color.NL(channels[1], range=(rmin, rmax)), color.NL(cn0, range=(-7, -6)))
 
         scale = color.NL(channels[1], range=(rmin, rmax))
         img = overlay(img1, img2, 2 * np.nan_to_num(scale))
@@ -1233,7 +1260,7 @@ class snapshot:
         density_array = 10 ** np.linspace(vmin, vmax, 100)
         r_array = 10 ** np.linspace(rmin, rmax, 100)
         Density_cmap, R_cmap = np.meshgrid(density_array, r_array, indexing='ij')
-        cbar_random = sfrmap(color.NL(R_cmap, range=(rmin, rmax)), color.NL(np.ones_like(Density_cmap) * 1e-6, range=(-7, -6)))
+        cbar_random = randommap(color.NL(R_cmap, range=(rmin, rmax)), color.NL(np.ones_like(Density_cmap) * 1e-6, range=(-7, -6)))
 
         #---------
         if showbar == 'bottom':
@@ -1254,7 +1281,7 @@ class snapshot:
             add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
-            axes[1].imshow(np.transpose(cbar_random, axes=(1, 0, 2)), extent=[rmin, rmax, rmax, rmin], aspect=4.1)
+            axes[1].imshow(np.transpose(cbar_random, axes=(1, 0, 2)), extent=[rmin, rmax, rmin, rmax], aspect=4.1, origin='lower')
             axes[1].set_ylabel(r'log random', labelpad=4)
             axes[1].set_xticks([])
             axes[1].yaxis.tick_right()
@@ -1355,7 +1382,7 @@ class snapshot:
             add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
-            axes[1].imshow(cmap_density_temperature, extent=[t_low, t_up, vmax, vmin], aspect=0.32)
+            axes[1].imshow(cmap_density_temperature, extent=[t_low, t_up, vmin, vmax], aspect=0.32, origin='lower')
             axes[1].set_xlabel(r'log $T$ [K]', labelpad=2)
             axes[1].set_ylabel(r'$\log{\Sigma_{\rm gas}}$ ' + '\n' + r' [$M_\odot$ pc$^{-2}$])', labelpad=2)
         elif showbar=='right':
@@ -1466,7 +1493,7 @@ class snapshot:
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(np.transpose(cmap_cooltime, axes=(1, 0, 2)),
-                           extent=[range[0], range[1], range[1], range[0]], aspect='auto')
+                           extent=[range[0], range[1], range[1], range[0]], aspect='auto', origin='lower')
             axes[1].set_ylabel(r'$\log{t_\text{cool}}$', labelpad=4, fontsize=13)
             axes[1].set_xticks([])
             axes[1].yaxis.tick_right()
@@ -1618,7 +1645,7 @@ def overlap_jet_contour(snapshot_turb, snapshot_jet, lbox, slab_width=None, imsi
         add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
         axes[0].set_xticks([]); axes[0].set_yticks([])
 
-        axes[1].imshow(np.transpose(cmap_density, axes=(1, 0, 2)), extent=[t_low, t_up, vmax, vmin], aspect=10, origin='lower')
+        axes[1].imshow(np.transpose(cmap_density, axes=(1, 0, 2)), extent=[t_low, t_up, vmin, vmax], aspect=10, origin='lower')
         axes[1].set_xticks([])
         axes[1].set_ylabel(r'log ($\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$])', labelpad=2)
         axes[1].yaxis.tick_right()

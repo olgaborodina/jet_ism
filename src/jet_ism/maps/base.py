@@ -51,7 +51,10 @@ def make_colormap(cmap_name):
 
 jetmap = make_colormap('plasma')
 shockmap = make_colormap('autumn')
-sfrmap = make_colormap('rainbow')
+# ember, not rainbow: see the note in colormaps.py. The random-mask maps kept
+# rainbow so their appearance is unchanged.
+sfrmap = sub_colormap(EMBER)
+randommap = make_colormap('rainbow')
 velmap = make_colormap('coolwarm')
 # CMasher's eclipse, vendored in colormaps.py. The two-channel maps use the
 # colormap for the field and the pixel brightness for the column density, so the
@@ -238,6 +241,7 @@ def pos2device(ppos, lbox, slab_width, imsize, orientation):
 
 
 PC_IN_CM = 3.085678e18
+KPC_IN_CM = 3.085678e21
 MSUN_IN_G = 1.989e33
 
 
@@ -262,6 +266,34 @@ def surface_density_factor(unit_length_cm, unit_mass_g, lbox, imsize):
     """
     pix_pc = (lbox * unit_length_cm / PC_IN_CM) / imsize
     return (unit_mass_g / MSUN_IN_G) / pix_pc ** 2
+
+
+def sfr_surface_density_factor(unit_length_cm, lbox, imsize):
+    """
+    Factor converting a painted SFR channel to a surface density in
+    Msun/yr/kpc^2 -- the Kennicutt-Schmidt quantity.
+
+    get_channel_sfr with weight='sfr' paints each cell's StarFormationRate
+    (already Msun/yr in AREPO output) without dividing, so channels[1] is SFR
+    *per pixel*: it sums to the SFR in the slab and so depends on imsize.
+    Dividing by the physical pixel area gives a real surface density that can be
+    compared between panels and against published K-S relations.
+
+        sigma_sfr = channels[1] * sfr_surface_density_factor(...)
+
+    Caveat: the peak of the resulting map is resolution limited, because the
+    painter clamps the smoothing length at one pixel. In the SMUGGLE runs the
+    star-forming cells are ~7 pc across, so at any practical imsize they land in
+    a single pixel and the brightest pixels keep climbing as imsize grows (a
+    factor ~30 in peak between imsize 125 and 2000 over a 30 kpc box). The bulk
+    of the map is stable -- the 99th percentile moves by under a factor 2 over
+    that same range -- so read the colours, not the maximum.
+
+    `lbox` is in code length units, matching the channel builders. As in
+    surface_density_factor, no Hubble or scale-factor correction is applied.
+    """
+    pix_kpc = (lbox * unit_length_cm / KPC_IN_CM) / imsize
+    return 1.0 / pix_kpc ** 2
 
 
 # How a 3-vector maps onto a painted map's displayed axes: (index, sign) for the
