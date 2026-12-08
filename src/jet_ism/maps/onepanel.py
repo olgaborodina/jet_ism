@@ -12,6 +12,38 @@ import matplotlib.font_manager as fm
 from matplotlib.patches import Circle
 
 
+def _blank_axes(figsize=(5, 5)):
+    """
+    Figure for showbar='blank': one axes filling the figure edge to edge, with
+    no frame and no ticks, so the map is the whole image.
+    """
+    f = plt.figure(figsize=figsize)
+    ax = f.add_axes([0, 0, 1, 1])
+    ax.set_axis_off()
+    return f, ax
+
+
+def _finish(f, showbar, savefig_file=None, show=True):
+    """
+    Save (300 dpi, tight bbox) and show or close a onepanel figure; returns f.
+
+    showbar='blank' figures get no padding, both in savefig_file and in the
+    notebook display (whose inline backend also saves with a tight bbox and the
+    rcParams pad), so no white frame is left around the map. A figure displayed
+    later from the returned f, rather than by show=True, still gets the default
+    notebook padding.
+    """
+    nopad = {'savefig.pad_inches': 0} if showbar == 'blank' else {}
+    with plt.rc_context(nopad):
+        if savefig_file is not None:
+            f.savefig(savefig_file, bbox_inches='tight', dpi=300)
+        if show:
+            plt.show()
+        else:
+            plt.close(f)
+    return f
+
+
 class snapshot:
     """
     Snapshot class to read in the snapshot and plot maps
@@ -86,7 +118,8 @@ class snapshot:
     def overlap_jet(self, lbox, slab_width=None, imsize=2000, orientation='xy', showbar='bottom',
                     show=True, range=(-5,0), vmin=None, vmax=None, center=None,
                     t0=0, scalebar_size=None, scalebar_label=None, savefig_file=None,
-                    type='gas', r_max_kpc=15.0, T_max=1e5):
+                    type='gas', r_max_kpc=15.0, T_max=1e5,
+                    show_scalebar=True):
         """
         plot jet map overlaid on top of gas density + temp map
 
@@ -100,6 +133,7 @@ class snapshot:
         type, r_max_kpc, T_max: faceon/edgeon only, passed to get_disk_frame
         imsize: Npixel of the image
         showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
+        show_scalebar: draw the scalebar, default True; independent of showbar
         show: whether to show the plot, boolean, default True
         range: color range for the jet map in log scale, default (-5,0)
         vmin, vmax: color range for the density map in log scale, default None (1 and 99 percentiles)
@@ -153,7 +187,8 @@ class snapshot:
             f.subplots_adjust(hspace=0.4)
             axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
             axes[0].set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(cbar_jet, extent=[jmin, jmax, jmin, jmax], aspect=0.055)
@@ -168,7 +203,8 @@ class snapshot:
             f.subplots_adjust(wspace=0.5)
             axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
             axes[0].set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(np.transpose(cbar_jet, axes=(1, 0, 2)), extent=[jmin, jmax, jmin, jmax], aspect=18, origin='lower')
@@ -186,25 +222,22 @@ class snapshot:
             f, ax = plt.subplots(1, 1, figsize=(5, 5))
             ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
             ax.set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
             ax.set_xticks([]); ax.set_yticks([])
         elif showbar == 'blank':
-            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            f, ax = _blank_axes()
             ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
-            ax.set_xticks([]); ax.set_yticks([])
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
 
-        if savefig_file is not None:
-            plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
-        if show == True:
-            plt.show()
-        else:
-            plt.close()
-        return f
+        return _finish(f, showbar, savefig_file, show)
 
     def overlap_shock(self, lbox, slab_width=None, imsize=2000, orientation='xy', showbar='bottom',
                         show=True, range=(-3.5, -1.8), vmin=None, vmax=None, center=None,
                         t0=0, scalebar_size=None, scalebar_label=None, savefig_file=None,
-                        type='gas', r_max_kpc=15.0, T_max=1e5):
+                        type='gas', r_max_kpc=15.0, T_max=1e5,
+                        show_scalebar=True):
         """
         plot shock map overlaid on top of gas density+temp map
 
@@ -218,6 +251,7 @@ class snapshot:
         type, r_max_kpc, T_max: faceon/edgeon only, passed to get_disk_frame
         imsize: Npixel of the image
         showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
+        show_scalebar: draw the scalebar, default True; independent of showbar
         show: whether to show the plot, boolean, default True
         range: color range for the shock map in log scale, default (-3.5, -1.8)
         vmin, vmax: color range for the density map in log scale, default None (1 and 99 percentiles)
@@ -271,7 +305,8 @@ class snapshot:
             f.subplots_adjust(hspace=0.3)
             axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
             axes[0].set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(cbar_shock, extent=[smin, smax, smin, smax], aspect=0.32)
@@ -281,7 +316,8 @@ class snapshot:
             f, axes = plt.subplots(1, 2, figsize=(7, 5), width_ratios=[0.4, 0.1])
             axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
             axes[0].set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(np.transpose(cbar_shock, axes=(1, 0, 2)), extent=[smin, smax, smin, smax], aspect=4.1, origin='lower')
@@ -293,26 +329,23 @@ class snapshot:
             f, ax = plt.subplots(1, 1, figsize=(5, 5))
             ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
             ax.set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
             ax.set_xticks([]); ax.set_yticks([])
         elif showbar == 'blank':
-            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            f, ax = _blank_axes()
             ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
-            ax.set_xticks([]); ax.set_yticks([])
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
 
-        if savefig_file is not None:
-            plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
-        if show == True:
-            plt.show()
-        else:
-            plt.close()
-        return f
+        return _finish(f, showbar, savefig_file, show)
 
 
     def overlap_soundspeed(self, lbox, slab_width=None, imsize=2000, orientation='xy', show=True,
                             showbar='bottom', range=(4, 5.2), vmin=-2, vmax=2, center=None, savefig_file=None, t0=0,
                             scalebar_size=None, scalebar_label=None,
-                            type='gas', r_max_kpc=15.0, T_max=1e5):
+                            type='gas', r_max_kpc=15.0, T_max=1e5,
+                            show_scalebar=True):
         """
         plot sound speed map overlaid on top of gas density+temp map
 
@@ -327,6 +360,7 @@ class snapshot:
         imsize: Npixel of the image
         show: whether to show the plot, boolean, default True
         showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
+        show_scalebar: draw the scalebar, default True; independent of showbar
         range: color range for the sound speed map in log scale, default (4, 5.2)
         vmin, vmax: color range for the density map in log scale, default (-2, 2)
         center: center of the box, default None (box center)
@@ -388,7 +422,8 @@ class snapshot:
             f.subplots_adjust(hspace=0.3)
             axes[0].imshow(img2, extent=[0, lbox, 0, lbox], origin='lower')
             axes[0].set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(cbar_ss, extent=[ss_low, ss_up, ss_low, ss_up], aspect=0.055)
@@ -399,7 +434,8 @@ class snapshot:
             f, axes = plt.subplots(1, 2, figsize=(7, 5), width_ratios=[0.4, 0.1])
             axes[0].imshow(img2, extent=[0, lbox, 0, lbox], origin='lower')
             axes[0].set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(np.transpose(cbar_ss, axes=(1, 0, 2)),
@@ -413,26 +449,23 @@ class snapshot:
             f, ax = plt.subplots(1, 1, figsize=(5, 5))
             ax.imshow(img2, extent=[0, lbox, 0, lbox], origin='lower')
             ax.set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
             ax.set_xticks([]); ax.set_yticks([])
         elif showbar=='blank':
-            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            f, ax = _blank_axes()
             ax.imshow(img2, extent=[0, lbox, 0, lbox], origin='lower')
-            ax.set_xticks([]); ax.set_yticks([])
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
 
-        if savefig_file is not None:
-            plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
-        if show == True:
-            plt.show()
-        else:
-            plt.close()
-        return f
+        return _finish(f, showbar, savefig_file, show)
 
 
     def overlap_pressure(self, lbox, slab_width=None, imsize=2000, orientation='xy', show=True,
                          showbar='bottom', pmin=-15, pmax=-9, vmin=-2, vmax=2, center=None,
                          savefig_file=None, t0=0, scalebar_size=None, scalebar_label=None,
-                         type='gas', r_max_kpc=15.0, T_max=1e5):
+                         type='gas', r_max_kpc=15.0, T_max=1e5,
+                         show_scalebar=True):
         """
         plot mass-weighted thermal pressure map (log scale, cgs dyn/cm^2)
 
@@ -447,6 +480,7 @@ class snapshot:
         imsize: Npixel of the image
         show: whether to show the plot, boolean, default True
         showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
+        show_scalebar: draw the scalebar, default True; independent of showbar
         pmin, pmax: color range for the pressure map in log10 dyn/cm^2, default (-15, -9)
         vmin, vmax: color range for the density map in log scale, default (-2, 2)
         center: center of the box, default None (box center)
@@ -482,7 +516,8 @@ class snapshot:
             f.subplots_adjust(hspace=0.3)
             axes[0].imshow(img2, extent=[0, lbox, 0, lbox], origin='lower')
             axes[0].set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(cbar_p, extent=[pmin, pmax, pmin, pmax], aspect=0.055)
@@ -492,7 +527,8 @@ class snapshot:
             f, axes = plt.subplots(1, 2, figsize=(7, 5), width_ratios=[0.4, 0.1])
             axes[0].imshow(img2, extent=[0, lbox, 0, lbox], origin='lower')
             axes[0].set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(np.transpose(cbar_p, axes=(1, 0, 2)),
@@ -505,26 +541,23 @@ class snapshot:
             f, ax = plt.subplots(1, 1, figsize=(5, 5))
             ax.imshow(img2, extent=[0, lbox, 0, lbox], origin='lower')
             ax.set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
             ax.set_xticks([]); ax.set_yticks([])
         elif showbar == 'blank':
-            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            f, ax = _blank_axes()
             ax.imshow(img2, extent=[0, lbox, 0, lbox], origin='lower')
-            ax.set_xticks([]); ax.set_yticks([])
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
 
-        if savefig_file is not None:
-            plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
-        if show == True:
-            plt.show()
-        else:
-            plt.close()
-        return f
+        return _finish(f, showbar, savefig_file, show)
 
 
     def overlap_pressure_ratio(self, lbox, slab_width=None, imsize=2000, orientation='xy', show=True,
                          showbar='bottom', fmin=-15, fmax=-9, vmin=-2, vmax=2, center=None,
                          savefig_file=None, t0=0, scalebar_size=None, scalebar_label=None,
-                         type='gas', r_max_kpc=15.0, T_max=1e5):
+                         type='gas', r_max_kpc=15.0, T_max=1e5,
+                         show_scalebar=True):
         """
         plo thermal pressure to ram pressure map (log scale)
 
@@ -539,6 +572,7 @@ class snapshot:
         imsize: Npixel of the image
         show: whether to show the plot, boolean, default True
         showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
+        show_scalebar: draw the scalebar, default True; independent of showbar
         fmin, fmax: color range for the pressure ratio map in log10, default (-15, -9)
         vmin, vmax: color range for the density map in log scale, default (-2, 2)
         center: center of the box, default None (box center)
@@ -576,7 +610,8 @@ class snapshot:
             f.subplots_adjust(hspace=0.3)
             axes[0].imshow(img2, extent=[0, lbox, 0, lbox], origin='lower')
             axes[0].set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(cbar_p, extent=[fmin, fmax, fmin, fmax], aspect=0.055, origin='lower')
@@ -586,7 +621,8 @@ class snapshot:
             f, axes = plt.subplots(1, 2, figsize=(7, 5), width_ratios=[0.4, 0.1])
             axes[0].imshow(img2, extent=[0, lbox, 0, lbox], origin='lower')
             axes[0].set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(np.transpose(cbar_p, axes=(1, 0, 2)),
@@ -599,26 +635,23 @@ class snapshot:
             f, ax = plt.subplots(1, 1, figsize=(5, 5))
             ax.imshow(img2, extent=[0, lbox, 0, lbox], origin='lower')
             ax.set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
             ax.set_xticks([]); ax.set_yticks([])
         elif showbar == 'blank':
-            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            f, ax = _blank_axes()
             ax.imshow(img2, extent=[0, lbox, 0, lbox], origin='lower')
-            ax.set_xticks([]); ax.set_yticks([])
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
 
-        if savefig_file is not None:
-            plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
-        if show == True:
-            plt.show()
-        else:
-            plt.close()
-        return f
+        return _finish(f, showbar, savefig_file, show)
     
 
     def overlap_temp(self, lbox, slab_width=None, imsize=2000, orientation='xy', showbar='bottom',
                     show=True, savefig_file=None, t0=0, tmin=2.5, tmax=7.0, vmin=-2, vmax=2, center=None,
                     scalebar_size=None, scalebar_label=None,
-                    type='gas', r_max_kpc=15.0, T_max=1e5):
+                    type='gas', r_max_kpc=15.0, T_max=1e5,
+                    show_scalebar=True):
         """
         plot jet map overlaid on top of gas density+temp map
         
@@ -632,6 +665,7 @@ class snapshot:
             the disk views ignore center
         type, r_max_kpc, T_max: faceon/edgeon only, passed to get_disk_frame
         showbar: whether to show the colorbar, bottom, right, none, or blank
+        show_scalebar: draw the scalebar, default True; independent of showbar
         show: whether to show the plot, boolean, default True
         savefig_file: filename to save the figure, default None (not saving)
         t0: time offset for the title in Myr, default 0
@@ -677,7 +711,8 @@ class snapshot:
             f.subplots_adjust(hspace=0.3)
             axes[0].imshow(img1, extent=[0, lbox, 0, lbox], origin='lower')
             axes[0].set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(cmap_density_temperature, extent=[t_low, t_up, vmin, vmax], aspect=0.32, origin='lower')
@@ -687,7 +722,8 @@ class snapshot:
             f, axes = plt.subplots(1, 2, figsize=(7, 5), width_ratios=[0.4, 0.1])
             axes[0].imshow(img1, extent=[0, lbox, 0, lbox], origin='lower')
             axes[0].set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(np.transpose(cmap_density_temperature, axes=(1, 0, 2)), extent=[vmin, vmax, t_low, t_up], aspect=4.1, origin='lower')
@@ -699,20 +735,16 @@ class snapshot:
             f,ax = plt.subplots(1, 1, figsize=(5,5))
             ax.imshow(img1,extent=[0, lbox, 0, lbox], origin='lower')
             ax.set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
             ax.set_xticks([]); ax.set_yticks([])
         elif showbar=='blank':
-            f,ax = plt.subplots(1, 1, figsize=(5,5))
+            f, ax = _blank_axes()
             ax.imshow(img1,extent=[0, lbox, 0, lbox], origin='lower')
-            ax.set_xticks([]); ax.set_yticks([])
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
 
-        if savefig_file is not None:
-            plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
-        if show == True:
-            plt.show()
-        else:
-            plt.close()
-        return f
+        return _finish(f, showbar, savefig_file, show)
 
     def overlap_metallicity(self, lbox, slab_width=None, imsize=2000, orientation='xy',
                             showbar='bottom', show=True, range=(-1.3, 0.5),
@@ -721,7 +753,8 @@ class snapshot:
                             contour_levels=[1e-5], contour_color='lightpink',
                             t0=0, scalebar_size=None, scalebar_label=None,
                             savefig_file=None,
-                            type='gas', r_max_kpc=15.0, T_max=1e5):
+                            type='gas', r_max_kpc=15.0, T_max=1e5,
+                            show_scalebar=True):
         """
         plot the column-averaged gas metallicity in ZSUN.
 
@@ -742,6 +775,7 @@ class snapshot:
             the disk views ignore center
         type, r_max_kpc, T_max: faceon/edgeon only, passed to get_disk_frame
         showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
+        show_scalebar: draw the scalebar, default True; independent of showbar
         show: whether to show the plot, boolean, default True
         range: log10 color range for Z in ZSUN, default (-1.3, 0.5) = 0.05-3.2 ZSUN
         vmin, vmax: log color range for the column density (the brightness
@@ -816,7 +850,8 @@ class snapshot:
             map_ax = axes[0]
             axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
             axes[0].set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             # as built: rows are density, cols are metallicity -> x=Z, y=Sigma
@@ -829,7 +864,8 @@ class snapshot:
             map_ax = axes[0]
             axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
             axes[0].set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             # transposed: rows become metallicity, cols density -> x=Sigma, y=Z
@@ -844,13 +880,15 @@ class snapshot:
             map_ax = ax
             ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
             ax.set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
             ax.set_xticks([]); ax.set_yticks([])
         elif showbar == 'blank':
-            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            f, ax = _blank_axes()
             map_ax = ax
             ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
-            ax.set_xticks([]); ax.set_yticks([])
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
 
         if snapshot_jet is not None:
             _draw_jet_contour(map_ax, snapshot_jet, lbox, slab_width=slab_width,
@@ -859,19 +897,14 @@ class snapshot:
                               weight=contour_weight, levels=contour_levels,
                               contour_color=contour_color)
 
-        if savefig_file is not None:
-            plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
-        if show == True:
-            plt.show()
-        else:
-            plt.close()
-        return f
+        return _finish(f, showbar, savefig_file, show)
 
     def overlap_sigma_velocity(self, lbox, slab_width=None, imsize=2000, orientation='xy', show=True,
                                 showbar='bottom', range=(0, 300), vmin=None, vmax=None,
                                 weight='density_square', center=None,
                                 t0=0, scalebar_size=None, scalebar_label=None,
-                                savefig_file=None):
+                                savefig_file=None,
+                                show_scalebar=True):
         """
         plot line-of-sight velocity dispersion map (km/s, linear) overlaid on
         gas density+temp map.
@@ -884,6 +917,7 @@ class snapshot:
         imsize: Npixel of the image
         show: whether to show the plot, boolean, default True
         showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
+        show_scalebar: draw the scalebar, default True; independent of showbar
         range: color range for sigma_v in km/s, default (0, 300)
         vmin, vmax: log color range for the background density, default None (1 and 99 percentiles)
         weight: weighting passed to get_channel_sigma_velocity, default 'density_square'
@@ -940,7 +974,8 @@ class snapshot:
             f.subplots_adjust(hspace=0.3)
             axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
             axes[0].set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(cbar_sv, extent=[sv_low, sv_up, sv_low, sv_up], aspect=0.055)
@@ -950,7 +985,8 @@ class snapshot:
             f, axes = plt.subplots(1, 2, figsize=(7, 5), width_ratios=[0.4, 0.1])
             axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
             axes[0].set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(np.transpose(cbar_sv, axes=(1, 0, 2)),
@@ -963,20 +999,16 @@ class snapshot:
             f, ax = plt.subplots(1, 1, figsize=(5, 5))
             ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
             ax.set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
             ax.set_xticks([]); ax.set_yticks([])
         elif showbar == 'blank':
-            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            f, ax = _blank_axes()
             ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
-            ax.set_xticks([]); ax.set_yticks([])
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
 
-        if savefig_file is not None:
-            plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
-        if show == True:
-            plt.show()
-        else:
-            plt.close()
-        return f
+        return _finish(f, showbar, savefig_file, show)
 
     
     def overlap_sigma_velocity_coarse(self, lbox, coarse_size, slab_width=None,
@@ -987,7 +1019,8 @@ class snapshot:
                                       snapshot_jet=None, contour_weight='tracer',
                                       contour_levels=[1e-4], contour_color='lightpink',
                                       t0=0, scalebar_size=None, scalebar_label=None,
-                                      savefig_file=None):
+                                      savefig_file=None,
+                                      show_scalebar=True):
         """
         Coarse-grained line-of-sight velocity dispersion map (km/s) overlaid on
         gas density+temp background. Both layers are rendered at the coarse-grid
@@ -1002,6 +1035,7 @@ class snapshot:
         slab_width: projection depth, default lbox
         orientation: 'xy','yz','xz'
         showbar: 'bottom' | 'right' | 'none' | 'blank'
+        show_scalebar: draw the scalebar, default True; independent of showbar
         range: linear color range for sigma_v in km/s, default (0, 300)
         vmin, vmax: log color range for the background density; default = 1/99 percentiles
         weight: 'mass' or 'density_square'
@@ -1076,7 +1110,8 @@ class snapshot:
             map_ax = axes[0]
             axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower', interpolation='nearest')
             axes[0].set_title(self._time_title(t0) + f'  ($n_{{bins}}$={n_bins})', fontsize=14)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(cbar_sv, extent=[sv_low, sv_up, sv_low, sv_up], aspect=0.055)
@@ -1087,7 +1122,8 @@ class snapshot:
             map_ax = axes[0]
             axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower', interpolation='nearest')
             axes[0].set_title(self._time_title(t0) + f'  ($n_{{bins}}$={n_bins})', fontsize=14)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(np.transpose(cbar_sv, axes=(1, 0, 2)),
@@ -1101,13 +1137,15 @@ class snapshot:
             map_ax = ax
             ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower', interpolation='nearest')
             ax.set_title(self._time_title(t0) + f'  ($n_{{bins}}$={n_bins})', fontsize=14)
-            add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
             ax.set_xticks([]); ax.set_yticks([])
         elif showbar == 'blank':
-            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            f, ax = _blank_axes()
             map_ax = ax
             ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower', interpolation='nearest')
-            ax.set_xticks([]); ax.set_yticks([])
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
 
         if snapshot_jet is not None:
             _draw_jet_contour(map_ax, snapshot_jet, lbox, slab_width=slab_width,
@@ -1115,19 +1153,14 @@ class snapshot:
                               weight=contour_weight, levels=contour_levels,
                               contour_color=contour_color)
 
-        if savefig_file is not None:
-            plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
-        if show == True:
-            plt.show()
-        else:
-            plt.close()
-        return f
+        return _finish(f, showbar, savefig_file, show)
 
 
     def overlap_sfr(self, lbox, slab_width=None, imsize=2000, orientation='xy', showbar='bottom',
                     show=True, range=(-3, 1), vmin=None, vmax=None, weight='sfr', center=None,
                     t0=0, scalebar_size=None, scalebar_label=None, savefig_file=None,
-                    type='gas', r_max_kpc=15.0, T_max=1e5):
+                    type='gas', r_max_kpc=15.0, T_max=1e5,
+                    show_scalebar=True):
         """
         plot the star formation rate surface density on top of a gas density map.
 
@@ -1161,6 +1194,7 @@ class snapshot:
         type, r_max_kpc, T_max: faceon/edgeon only, passed to get_disk_frame
         imsize: Npixel of the image
         showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
+        show_scalebar: draw the scalebar, default True; independent of showbar
         show: whether to show the plot, boolean, default True
         range: log10 color range for Sigma_SFR in Msun/yr/kpc^2, default (-3, 1).
             With weight='mass' the quantity is instead the mass-weighted mean
@@ -1220,7 +1254,8 @@ class snapshot:
             f.subplots_adjust(hspace=0.3)
             axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
             axes[0].set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(cbar_sfr, extent=[smin, smax, smin, smax], aspect=0.32)
@@ -1230,7 +1265,8 @@ class snapshot:
             f, axes = plt.subplots(1, 2, figsize=(7, 5), width_ratios=[0.4, 0.1])
             axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
             axes[0].set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(np.transpose(cbar_sfr, axes=(1, 0, 2)), extent=[smin, smax, smin, smax], aspect=4.1, origin='lower')
@@ -1242,26 +1278,23 @@ class snapshot:
             f, ax = plt.subplots(1, 1, figsize=(5, 5))
             ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
             ax.set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
             ax.set_xticks([]); ax.set_yticks([])
         elif showbar == 'blank':
-            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            f, ax = _blank_axes()
             ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
-            ax.set_xticks([]); ax.set_yticks([])
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
 
-        if savefig_file is not None:
-            plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
-        if show == True:
-            plt.show()
-        else:
-            plt.close()
-        return f
+        return _finish(f, showbar, savefig_file, show)
 
 
     def overlap_random(self, mask_random, lbox, slab_width=None, imsize=2000, orientation='xy', showbar='bottom',
                         show=True, range=(-5,0), vmin=-2, vmax=2, center=None,
                         t0=0, scalebar_size=None, scalebar_label=None, savefig_file=None,
-                        type='gas', r_max_kpc=15.0, T_max=1e5):
+                        type='gas', r_max_kpc=15.0, T_max=1e5,
+                        show_scalebar=True):
         """
         plot map of a random mask overlaid on top of gas density+temp map
 
@@ -1276,6 +1309,7 @@ class snapshot:
         type, r_max_kpc, T_max: faceon/edgeon only, passed to get_disk_frame
         imsize: Npixel of the image
         showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
+        show_scalebar: draw the scalebar, default True; independent of showbar
         show: whether to show the plot, boolean, default True
         range: color range for the random map in log scale, default (-5,0)
         vmin, vmax: color range for the density map in log scale, default None (1 and 99 percentiles)
@@ -1327,7 +1361,8 @@ class snapshot:
             f.subplots_adjust(hspace=0.3)
             axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
             axes[0].set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(cbar_random, extent=[rmin, rmax, rmin, rmax], aspect=0.32)
@@ -1337,7 +1372,8 @@ class snapshot:
             f, axes = plt.subplots(1, 2, figsize=(7, 5), width_ratios=[0.4, 0.1])
             axes[0].imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
             axes[0].set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(np.transpose(cbar_random, axes=(1, 0, 2)), extent=[rmin, rmax, rmin, rmax], aspect=4.1, origin='lower')
@@ -1349,26 +1385,23 @@ class snapshot:
             f, ax = plt.subplots(1, 1, figsize=(5, 5))
             ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
             ax.set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
             ax.set_xticks([]); ax.set_yticks([])
         elif showbar == 'blank':
-            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            f, ax = _blank_axes()
             ax.imshow(img, extent=[0, lbox, 0, lbox], origin='lower')
-            ax.set_xticks([]); ax.set_yticks([])
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
 
-        if savefig_file is not None:
-            plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
-        if show == True:
-            plt.show()
-        else:
-            plt.close()
-        return f
+        return _finish(f, showbar, savefig_file, show)
 
 
 
     def overlap_temp_stars(self, lbox, slab_width=None, imsize=2000, orientation='xy', showbar='bottom', show=True, savefig_file=None, t0=0,
                             tmin=2.5, tmax=7.0, vmin=-2, vmax=2, center=None, age_cut=False,
-                            scalebar_size=None, scalebar_label=None):
+                            scalebar_size=None, scalebar_label=None,
+                            show_scalebar=True):
         """
         plot density+temperature map with star particles overlaid
 
@@ -1379,6 +1412,7 @@ class snapshot:
         orientation: projection of 'xy','yz','xz'
         imsize: Npixel of the image
         showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
+        show_scalebar: draw the scalebar, default True; independent of showbar
         show: whether to show the plot, boolean, default True
         savefig_file: filename to save the figure, default None (not saving)
         t0: time offset for the title in Myr, default 0
@@ -1438,7 +1472,8 @@ class snapshot:
             f.subplots_adjust(hspace=0.3)
             _plot_stars(axes[0])
             axes[0].set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(cmap_density_temperature, extent=[t_low, t_up, vmin, vmax], aspect=0.32, origin='lower')
@@ -1448,7 +1483,8 @@ class snapshot:
             f, axes = plt.subplots(1, 2, figsize=(7, 5), width_ratios=[0.4, 0.1])
             _plot_stars(axes[0])
             axes[0].set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(np.transpose(cmap_density_temperature, axes=(1, 0, 2)),
@@ -1461,26 +1497,23 @@ class snapshot:
             f, ax = plt.subplots(1, 1, figsize=(5, 5))
             _plot_stars(ax)
             ax.set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
             ax.set_xticks([]); ax.set_yticks([])
         elif showbar=='blank':
-            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            f, ax = _blank_axes()
             _plot_stars(ax)
-            ax.set_xticks([]); ax.set_yticks([])
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
 
-        if savefig_file is not None:
-            plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
-        if show == True:
-            plt.show()
-        else:
-            plt.close()
-        return f
+        return _finish(f, showbar, savefig_file, show)
 
     def overlap_coolingtime(self, lbox, slab_width=None, imsize=2000, orientation='xy', show=True, showbar='bottom',
                     range=(-1, 5), vmin=None, vmax=None, weight='none', t0=0, postprocessing=False,
                     center=None, savefig_file=None,
                     scalebar_size=None, scalebar_label=None,
-                    type='gas', r_max_kpc=15.0, T_max=1e5):
+                    type='gas', r_max_kpc=15.0, T_max=1e5,
+                    show_scalebar=True):
         """
         plot cooling-time map overlaid on top of gas density+temp map
 
@@ -1495,6 +1528,7 @@ class snapshot:
         imsize: Npixel of the image
         show: whether to show the plot, boolean, default True
         showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
+        show_scalebar: draw the scalebar, default True; independent of showbar
         range: color range for the cooling time in log scale, default (-1, 5)
         vmin, vmax: color range for the density map in log scale, default None (1 and 99 percentiles)
         weight: weighting for the cooling time map, default 'none'
@@ -1540,7 +1574,8 @@ class snapshot:
             f.subplots_adjust(hspace=0.1)
             axes[0].imshow(img2, extent=[0, lbox, 0, lbox], origin='lower')
             axes[0].set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(cmap_cooltime, extent=[range[0], range[1], range[0], range[1]], aspect=0.055)
@@ -1551,7 +1586,8 @@ class snapshot:
             f, axes = plt.subplots(1, 2, figsize=(7, 5), width_ratios=[0.4, 0.1])
             axes[0].imshow(img2, extent=[0, lbox, 0, lbox], origin='lower')
             axes[0].set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(np.transpose(cmap_cooltime, axes=(1, 0, 2)),
@@ -1564,20 +1600,16 @@ class snapshot:
             f, ax = plt.subplots(1, 1, figsize=(5, 5))
             ax.imshow(img2, extent=[0, lbox, 0, lbox], origin='lower')
             ax.set_title(self._time_title(t0), fontsize=18)
-            add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
             ax.set_xticks([]); ax.set_yticks([])
         elif showbar=='blank':
-            f, ax = plt.subplots(1, 1, figsize=(5, 5))
+            f, ax = _blank_axes()
             ax.imshow(img2, extent=[0, lbox, 0, lbox], origin='lower')
-            ax.set_xticks([]); ax.set_yticks([])
+            if show_scalebar:
+                add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
 
-        if savefig_file is not None:
-            plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
-        if show == True:
-            plt.show()
-        else:
-            plt.close()
-        return f
+        return _finish(f, showbar, savefig_file, show)
 
 
 def _draw_jet_contour(ax, snapshot_jet, lbox, slab_width=None, orientation='xy',
@@ -1628,7 +1660,8 @@ def _draw_jet_contour(ax, snapshot_jet, lbox, slab_width=None, orientation='xy',
 
 def overlap_jet_contour(snapshot_turb, snapshot_jet, lbox, slab_width=None, imsize=2000, orientation='xy', showbar='bottom', show_BH=False,
                     show=True, vmin=None, vmax=None, center=None, savefig_file=None, t0=15, range_jet=(1e-4,2e-4), levels=1,
-                        contour_color='lightpink', scalebar_size=None, scalebar_label=None):
+                        contour_color='lightpink', scalebar_size=None, scalebar_label=None,
+                        show_scalebar=True):
     _check_showbar(showbar)
     assert abs(snapshot_jet.time - snapshot_turb.time) < 0.03
     if snapshot_turb.BoxSize == snapshot_jet.BoxSize:
@@ -1688,7 +1721,8 @@ def overlap_jet_contour(snapshot_turb, snapshot_jet, lbox, slab_width=None, imsi
             axes[0].add_patch(inner)
             axes[0].add_patch(outer)
 
-        add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+        if show_scalebar:
+            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
         axes[0].set_xticks([]); axes[0].set_yticks([])
 
         axes[1].imshow(cmap_density, extent=[vmin, vmax, 0, 1], aspect=0.4)
@@ -1708,7 +1742,8 @@ def overlap_jet_contour(snapshot_turb, snapshot_jet, lbox, slab_width=None, imsi
             axes[0].add_patch(inner)
             axes[0].add_patch(outer)
 
-        add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
+        if show_scalebar:
+            add_scalebar(axes[0], lbox, size=scalebar_size, label=scalebar_label)
         axes[0].set_xticks([]); axes[0].set_yticks([])
 
         axes[1].imshow(np.transpose(cmap_density, axes=(1, 0, 2)), extent=[t_low, t_up, vmin, vmax], aspect=10, origin='lower')
@@ -1722,19 +1757,15 @@ def overlap_jet_contour(snapshot_turb, snapshot_jet, lbox, slab_width=None, imsi
         ax.imshow(img1,extent=[0, lbox, 0, lbox], origin='lower')
         ax.set_title(snapshot_jet._time_title(t0), fontsize=18)
         ax.contour(channels_jet[1], extent=[0, lbox, 0, lbox],levels=levels, colors=contour_color, linewidths=1.5)
-        add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
+        if show_scalebar:
+            add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
         ax.set_xticks([]); ax.set_yticks([])
 
     elif showbar=='blank':
-        f,ax = plt.subplots(1, 1, figsize=(5,5))
+        f, ax = _blank_axes()
         ax.imshow(img1,extent=[0, lbox, 0, lbox], origin='lower')
         ax.contour(channels_jet[1], extent=[0, lbox, 0, lbox], levels=levels, colors=contour_color, linewidths=1.5)
-        ax.set_xticks([]); ax.set_yticks([])
+        if show_scalebar:
+            add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
 
-    if savefig_file is not None:
-        plt.savefig(savefig_file, bbox_inches='tight', dpi=300)
-    if show == True:
-        plt.show()
-    else:
-        plt.close()
-    return f
+    return _finish(f, showbar, savefig_file, show)
