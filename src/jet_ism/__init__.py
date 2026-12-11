@@ -15,9 +15,10 @@ __all__ = [
     'get_time_from_snap', 'get_time_title', 'get_center', 'get_center_vec', 'get_output_directory',
     'megayear', 'h', 'unit_velocity', 'unit_length', 'unit_mass', 'unit_energy',
     'unit_density', 'unit_time', 'unit_time_in_megayr', 'mu',
-    'PROTONMASS', 'BOLTZMANN', 'GRAVITY', 'LIGHTSPEED', 'KEV_IN_ERG', 'sigma_T', 'sigma_B', 'rho_to_numdensity', 'GAMMA',
+    'PROTONMASS', 'BOLTZMANN', 'GRAVITY', 'LIGHTSPEED', 'SOLARMASS', 'KEV_IN_ERG', 'sigma_T', 'sigma_B', 'rho_to_numdensity', 'GAMMA',
     'TEMP_HOT_MIN', 'TEMP_WARM_MIN',
     'SnapshotUnits', 'units_from_header', 'units_from_output_dir', 'is_cutout',
+    'JET_TRACER_FIELDS', 'jet_tracer_field', 'read_jet_tracer',
     'make_gif',
     'get_disk_frame',
 ]
@@ -25,7 +26,7 @@ __all__ = [
 # Global constants
 global megayear, h, unit_velocity, unit_length, unit_mass, unit_energy
 global unit_density, unit_time, unit_time_in_megayr, mu
-global PROTONMASS, BOLTZMANN, GRAVITY, LIGHTSPEED, rho_to_numdensity, GAMMA, sigma_T
+global PROTONMASS, BOLTZMANN, GRAVITY, LIGHTSPEED, SOLARMASS, rho_to_numdensity, GAMMA, sigma_T
 global get_time_from_snap, get_time_title
 
 # Physical constants and unit conversions
@@ -47,6 +48,7 @@ PROTONMASS = np.float64(1.67262178e-24)
 BOLTZMANN = np.float64(1.38065e-16)
 GRAVITY = np.float64(6.6738e-8) # G in cgs
 LIGHTSPEED = np.float64(3e10)  #cm/s
+SOLARMASS = np.float64(1.989e33)          # g, same value AREPO uses for SOLAR_MASS
 KEV_IN_ERG = np.float64(1.602176634e-9)   # 1 keV in erg
 sigma_T = 6.6524e-25                      # cm^2, Thomson scattering cross-section for the electron
 sigma_B =  5.6704e-5                      # erg cm^-2 s^-1 K^-4 constant in the Stefan-Boltzmann law  
@@ -66,6 +68,56 @@ SnapshotUnits = namedtuple('SnapshotUnits',
 def is_cutout(snap_data):
     """True if snap_data is a TNG-style cutout (carries SubfindID_This_Snapshot in Header)."""
     return 'SubfindID_This_Snapshot' in snap_data['Header'].attrs
+
+
+# PartType0 fields carrying a 0..1 mass fraction of AGN-launched gas, by Arepo build:
+#   Jet_Tracer              custom-jet Arepo (RW_JET), 1 column
+#   JetPassiveScalar        arepo2 RW_JET_PASSIVE_SCALAR, 2 columns
+#   AdiosWindPassiveScalar  arepo2 BH_ADIOS_WIND_PASSIVE_SCALAR: gas kicked by the
+#                           TNG kinetic (radio-mode) wind, 2 columns
+# The two-column scalars store the same fraction twice: column 0 is the one the
+# *_DECAY options let decay, column 1 never decays.
+JET_TRACER_FIELDS = ('Jet_Tracer', 'JetPassiveScalar', 'AdiosWindPassiveScalar')
+
+
+def jet_tracer_field(gas):
+    """
+    Name of the jet / AGN-wind tracer field in a PartType0 group.
+
+    gas: the PartType0 h5py group (anything supporting `in`).
+
+    Looks for the names in JET_TRACER_FIELDS. Raises if there is none, or if
+    there are several: no run carries more than one tracer.
+    """
+    found = [k for k in JET_TRACER_FIELDS if k in gas]
+    if not found:
+        raise RuntimeError(
+            "Snapshot has no jet tracer field (looked for PartType0/"
+            + ", ".join(JET_TRACER_FIELDS) + "). Jet maps need a run that "
+            "advects one; TNG cutouts and standard Arepo snapshots don't."
+        )
+    if len(found) > 1:
+        raise RuntimeError(
+            f"Snapshot has more than one tracer field {found}; expected exactly one."
+        )
+    return found[0]
+
+
+def read_jet_tracer(gas, mask=None, column=-1):
+    """
+    Read the jet / AGN-wind tracer of a PartType0 group as a 1D float array.
+
+    gas: the PartType0 h5py group.
+    mask: optional boolean or index selection applied to the cells.
+    column: column of a multi-column tracer, default -1 (the non-decaying one
+        for JetPassiveScalar / AdiosWindPassiveScalar).
+    """
+    tracer = gas[jet_tracer_field(gas)][:]
+    if mask is not None:
+        tracer = tracer[mask]
+    if tracer.ndim > 1:
+        tracer = tracer[:, column]
+    return tracer
 
 
 def units_from_output_dir(output_directory):

@@ -236,7 +236,7 @@ class slice_snapshot:
                   range=(-5, 0), vmin=None, vmax=None, center=None,
                   scalebar_size=None, scalebar_label=None):
         """
-        plot Jet_Tracer in a slice plane on a density background (analog of overlap_jet).
+        plot the jet tracer in a slice plane on a density background (analog of overlap_jet).
 
         Parameters
         ----------
@@ -252,6 +252,8 @@ class slice_snapshot:
         vmin, vmax: log10 color range for the density in cm^-3, default None
                     (1 and 99 percentiles of the slice)
         center: center of the box, default None (box center)
+
+        The tracer is whichever of jet_ism.JET_TRACER_FIELDS the snapshot has.
         """
         _check_showbar(showbar)
         if center is None:
@@ -262,15 +264,7 @@ class slice_snapshot:
             scalebar_label = f'{scalebar_size:g}'
 
         part = h5py.File(self.fn, 'r')
-        if 'Jet_Tracer' not in part['PartType0']:
-            raise RuntimeError(
-                "Snapshot has no PartType0/Jet_Tracer field. slice_jet "
-                "requires the custom-jet Arepo run; TNG cutouts and standard "
-                "Arepo snapshots don't have it."
-            )
-        gasjet = part['PartType0/Jet_Tracer'][:]
-        if gasjet.ndim > 1:
-            gasjet = gasjet[:, -1]
+        gasjet = read_jet_tracer(part['PartType0'])
         gasn = part['PartType0/Density'][:] * self.rho_to_numdensity
 
         jet_grid = self._slice_field(gasjet, lbox, imsize=imsize, orientation=orientation,

@@ -1298,8 +1298,9 @@ class snapshot2:
         so its colours mean the same thing in every panel and it needs only a
         single shared bar, drawn vertically beside the maps.
 
-        Requires PartType0/Jet_Tracer, so this is for the custom-jet Arepo runs
-        only; get_channel_jet_tracer raises a clear error on snapshots without it.
+        Requires a tracer field (Jet_Tracer, JetPassiveScalar or
+        AdiosWindPassiveScalar, see jet_ism.JET_TRACER_FIELDS);
+        get_channel_jet_tracer raises a clear error on snapshots without one.
 
         Parameters
         ----------

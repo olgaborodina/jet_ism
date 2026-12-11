@@ -18,7 +18,8 @@ from matplotlib.colors import ListedColormap,colorConverter
 from matplotlib.collections import LineCollection
 from mpl_toolkits.axes_grid1.anchored_artists import AnchoredSizeBar
 
-from .. import (unit_velocity, unit_time_in_megayr, PROTONMASS, BOLTZMANN, mu, GAMMA, get_time_from_snap, rho_to_numdensity, megayear, units_from_header)
+from .. import (unit_velocity, unit_time_in_megayr, PROTONMASS, BOLTZMANN, mu, GAMMA, get_time_from_snap, rho_to_numdensity, megayear, units_from_header,
+                jet_tracer_field, read_jet_tracer)
 from .base import *
 from ..gas.general import *
 
@@ -146,18 +147,15 @@ def get_channel_jet_tracer(file, center, lbox, slab_width=None, jetcolumn=-1,
            coords_override ((N,3) array, optional): pre-rotated PartType0 coords used
                for the slab/projection cut instead of the raw Coordinates field.
                Pass disk-aligned coords for face-on/edge-on views.
+    The tracer is whichever of jet_ism.JET_TRACER_FIELDS (Jet_Tracer,
+    JetPassiveScalar, AdiosWindPassiveScalar) the snapshot has.
     Output: channels (2, imsize, imsize), channels[0]: column density, channels[1]: weighted jet tracer
     """
     if slab_width is None:
         slab_width = lbox
 
     part = h5py.File(file,'r')['PartType0']
-    if 'Jet_Tracer' not in part:
-        raise RuntimeError(
-            "Snapshot has no PartType0/Jet_Tracer field. "
-            "get_channel_jet_tracer (and overlap_jet/overlap_jet_contour/overlap2_jet_temp) "
-            "require the custom-jet Arepo run. TNG cutouts and standard Arepo snapshots don't have it."
-        )
+    jet_tracer_field(part)  # fail before the cut if there is no tracer
     mask, gaspos= cut(part, center, lbox, slab_width, orientation,
                       coords_override=coords_override)
 
@@ -165,9 +163,7 @@ def get_channel_jet_tracer(file, center, lbox, slab_width=None, jetcolumn=-1,
     gasvol = gasm / part['Density'][:][mask]
     gassl = smlfac * (gasvol ** (1/3))
 
-    gasjet = part['Jet_Tracer'][:][mask]
-    if len(gasjet.shape) > 1:
-        gasjet = gasjet[:, jetcolumn]    
+    gasjet = read_jet_tracer(part, mask=mask, column=jetcolumn)
     gasjet[gasjet < 1e-20] = 1e-20 # avoid log(0)
         
     p_resolution = lbox / imsize
