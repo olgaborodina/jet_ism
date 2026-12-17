@@ -19,7 +19,7 @@ from matplotlib.collections import LineCollection
 from mpl_toolkits.axes_grid1.anchored_artists import AnchoredSizeBar
 
 from .. import (unit_velocity, unit_time_in_megayr, PROTONMASS, BOLTZMANN, mu, GAMMA, get_time_from_snap, rho_to_numdensity, megayear, units_from_header,
-                jet_tracer_field, read_jet_tracer)
+                read_jet_tracer)
 from .base import *
 from ..gas.general import *
 
@@ -66,6 +66,21 @@ def get_channel_gas_rhotemp(file, center, lbox, slab_width=None,
     
     return channels
 
+# weight='line-emission' in get_channel_metallicity: optical emission lines come
+# from photoionized gas near 1e4 K, so only cells in this window carry weight
+LINE_EMISSION_TMIN = 5e3
+LINE_EMISSION_TMAX = 3e4
+# SMUGGLE's photoionization clamp sets a cell's InternalEnergy to exactly the
+# value for PhotoionizationGasTemp with Arepo's neutral primordial mean weight
+# 4 / (1 + 3 X), X = 0.76 (begrun.c). Clamped cells match it to ~1e-6; a looser
+# match picks up unclamped ~1.4e4 K neighbours and forces them ionized.
+HII_CLAMP_RTOL = 1e-5
+HYDROGEN_MASSFRAC_PRIMORDIAL = 0.76
+# atomic weights, for O/H by number from the GFM_Metals mass fractions
+ATOMIC_WEIGHT_H = 1.008
+ATOMIC_WEIGHT_O = 15.999
+
+
 def get_channel_metallicity(file, center, lbox, slab_width=None,
                             imsize=2000, smlfac=1.0, orientation='xy',
                             weight='mass', coords_override=None):
@@ -77,6 +92,22 @@ def get_channel_metallicity(file, center, lbox, slab_width=None,
     weight='mass' channels[1] is the column mass-weighted metallicity, i.e.
     what a sightline through the slab averages to.
 
+    weight='line-emission' approximates what emission-line metallicities
+    measure, and switches the quantity from Z to oxygen abundance O/H. Each cell
+    counts by its emission measure V n_e n_p, and only cells with
+    LINE_EMISSION_TMIN < T < LINE_EMISSION_TMAX emit:
+        n_H = X rho / m_p, X = GFM_Metals[:, 0]
+        n_e = ElectronAbundance * n_H
+        n_p = (1 - NeutralHydrogenAbundance) * n_H
+        w   = V n_e n_p, proportional to m rho X^2 ElectronAbundance (1 - NeutralHydrogenAbundance)
+    SMUGGLE's HII regions are the cells clamped at the run's
+    PhotoionizationGasTemp, which the snapshot stores as mostly neutral. They are
+    found by their InternalEnergy, which the clamp sets to one exact value
+    (see HII_CLAMP_RTOL), and treated as fully ionized hydrogen
+    (ElectronAbundance >= 1, NeutralHydrogenAbundance = 0). Runs without
+    PhotoionizationGasTemp (TNG) use the stored ionization state as is. No
+    temperature dependence of the line emissivity is applied.
+
     Input: file (filename, including directory)
            center (3-vector, center of the box)
            lbox (float, box length)
@@ -84,13 +115,16 @@ def get_channel_metallicity(file, center, lbox, slab_width=None,
            imsize (int, image size, default is 2000)
            smlfac (float, smoothing length factor, default is 1.0)
            orientation (string, projection of 'xy','yz','xz', default is 'xy')
-           weight (string, 'mass', 'volume' or 'density_square', default 'mass')
+           weight (string, 'mass', 'volume', 'density_square' or 'line-emission',
+               default 'mass')
            coords_override ((N,3) array, optional): pre-rotated PartType0 coords used
                for the slab/projection cut instead of the raw Coordinates field.
                Pass disk-aligned coords for face-on/edge-on views.
     Output: channels (2, imsize, imsize), channels[0]: column density (mass per
-            pixel, as elsewhere), channels[1]: weighted metallicity in ZSUN.
-            Empty pixels get Z = 0.
+            pixel, as elsewhere), channels[1]: weighted metallicity in ZSUN, or
+            for weight='line-emission' the weighted O/H by number times 1e12, so
+            that log10(channels[1]) = 12 + log(O/H).
+            Pixels with no weight get 0.
     """
     if slab_width is None:
         slab_width = lbox
@@ -116,6 +150,29 @@ def get_channel_metallicity(file, center, lbox, slab_width=None,
         w = gasvol
     elif weight == 'density_square':
         w = gasvol * gasdens * gasdens
+    elif weight == 'line-emission':
+        metals = part['PartType0/GFM_Metals'][:][mask]
+        X = metals[:, 0].astype('f8')
+        # the quantity becomes O/H by number, x1e12 so log10 gives 12 + log(O/H)
+        gasZ = 1e12 * (metals[:, 4] / ATOMIC_WEIGHT_O) / (X / ATOMIC_WEIGHT_H)
+        gast = get_temp(part, GAMMA)[mask]
+        ne = part['PartType0/ElectronAbundance'][:][mask].astype('f8')
+        x_p = 1 - part['PartType0/NeutralHydrogenAbundance'][:][mask].astype('f8')
+        params = part.get('Parameters')
+        T_photo = params.attrs.get('PhotoionizationGasTemp') if params is not None else None
+        if T_photo is not None:
+            mu_neutral = 4 / (1 + 3 * HYDROGEN_MASSFRAC_PRIMORDIAL)
+            u_photo = (BOLTZMANN * T_photo / ((GAMMA - 1) * mu_neutral * PROTONMASS)
+                       / units_from_header(part).velocity ** 2)
+            utherm = part['PartType0/InternalEnergy'][:][mask].astype('f8')
+            hii = np.abs(utherm / u_photo - 1) < HII_CLAMP_RTOL
+            ne = np.where(hii, np.maximum(ne, 1.0), ne)
+            x_p = np.where(hii, 1.0, x_p)
+            print("HII-region cells (clamped at %g K): %d" % (T_photo, hii.sum()))
+        else:
+            print("no PhotoionizationGasTemp in this snapshot: using the stored ionization state")
+        emits = (gast > LINE_EMISSION_TMIN) & (gast < LINE_EMISSION_TMAX)
+        w = np.where(emits, gasm * gasdens * X ** 2 * ne * x_p, 0.0)
     else:
         raise NotImplementedError(f"weight {weight!r} not supported")
 
@@ -128,6 +185,10 @@ def get_channel_metallicity(file, center, lbox, slab_width=None,
     channels[1][good] = painted[2][good] / painted[1][good]
 
     return channels
+
+
+# colorbar label for get_channel_jet_tracer(weight='normalized')
+NORMALIZED_TRACER_LABEL = r'$\log\,\Sigma_X/M_X$ [kpc$^{-2}$]'
 
 
 def get_channel_jet_tracer(file, center, lbox, slab_width=None, jetcolumn=-1,
@@ -143,7 +204,11 @@ def get_channel_jet_tracer(file, center, lbox, slab_width=None, jetcolumn=-1,
            imsize (int, image size, default is 2000)
            smlfac (float, smoothing length factor, default is 1.0)
            orientation (string, projection of 'xy','yz','xz', default is 'xy')
-           weight (string, 'mass' or 'tracer', default is 'tracer', whether to return mass weighted jet tracer or just jet tracer)
+           weight (string, default 'tracer'), what channels[1] holds:
+               'tracer': sum of X over the column, per pixel (extensive, imsize-dependent)
+               'mass': mass-weighted mean tracer fraction sum(m X)/sum(m), in [0, 1]
+               'normalized': sum(m X) / (M_X * A_pix) in kpc^-2, M_X = total tracer
+                   mass of the whole snapshot; makes jet and radio-mode runs comparable
            coords_override ((N,3) array, optional): pre-rotated PartType0 coords used
                for the slab/projection cut instead of the raw Coordinates field.
                Pass disk-aligned coords for face-on/edge-on views.
@@ -154,8 +219,9 @@ def get_channel_jet_tracer(file, center, lbox, slab_width=None, jetcolumn=-1,
     if slab_width is None:
         slab_width = lbox
 
-    part = h5py.File(file,'r')['PartType0']
-    jet_tracer_field(part)  # fail before the cut if there is no tracer
+    f = h5py.File(file, 'r')
+    part = f['PartType0']
+    tracer = read_jet_tracer(part, column=jetcolumn)  # whole snapshot; fails early if there is none
     mask, gaspos= cut(part, center, lbox, slab_width, orientation,
                       coords_override=coords_override)
 
@@ -163,7 +229,7 @@ def get_channel_jet_tracer(file, center, lbox, slab_width=None, jetcolumn=-1,
     gasvol = gasm / part['Density'][:][mask]
     gassl = smlfac * (gasvol ** (1/3))
 
-    gasjet = read_jet_tracer(part, mask=mask, column=jetcolumn)
+    gasjet = tracer[mask]
     gasjet[gasjet < 1e-20] = 1e-20 # avoid log(0)
         
     p_resolution = lbox / imsize
@@ -177,8 +243,17 @@ def get_channel_jet_tracer(file, center, lbox, slab_width=None, jetcolumn=-1,
         channels[1] /= channels[0]
     elif weight=='tracer':
         channels = paint_multires(gasdev, psml, [gasm, gasjet], (imsize, imsize), nproc=8)
+    elif weight=='normalized':
+        # whole-snapshot tracer mass; float64, negative advection noise clipped
+        mass_tracer = np.sum(part['Masses'][:].astype(np.float64)
+                             * np.clip(tracer, 0, None).astype(np.float64))
+        if not mass_tracer > 0:
+            raise ValueError("No tracer mass in this snapshot; weight='normalized' needs some.")
+        channels = paint_multires(gasdev, psml, [gasm, gasm * gasjet], (imsize, imsize), nproc=8)
+        pix_kpc = lbox * units_from_header(f).length / KPC_IN_CM / imsize
+        channels[1] /= mass_tracer * pix_kpc ** 2
     else:
-        raise NotImplementedError
+        raise NotImplementedError(f"weight {weight!r} not supported")
     return channels
 
 def get_channel_shock(file, center, lbox, slab_width=None, shockcolumn=-1,

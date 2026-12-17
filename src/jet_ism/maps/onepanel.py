@@ -119,7 +119,7 @@ class snapshot:
                     show=True, range=(-5,0), vmin=None, vmax=None, center=None,
                     t0=0, scalebar_size=None, scalebar_label=None, savefig_file=None,
                     type='gas', r_max_kpc=15.0, T_max=1e5,
-                    show_scalebar=True):
+                    show_scalebar=True, weight='tracer'):
         """
         plot jet map overlaid on top of gas density + temp map
 
@@ -139,9 +139,12 @@ class snapshot:
         vmin, vmax: color range for the density map in log scale, default None (1 and 99 percentiles)
         center: center of the box, default None (box center)
         t0: time offset for the title in Myr, default 0
+        weight: passed to get_channel_jet_tracer, default 'tracer';
+            'normalized' to compare jet and radio-mode runs
         """
         _check_showbar(showbar)
         BoxSize = self.BoxSize
+        jet_label = NORMALIZED_TRACER_LABEL if weight == 'normalized' else r'$\log{X_\text{jet}}$'
         proj, center, coords = self._orient(orientation, center, type, r_max_kpc, T_max)
         if scalebar_size is None:
             scalebar_size = _nice_scalebar_size(lbox)
@@ -168,7 +171,8 @@ class snapshot:
 
         # jet tracer
         channels = get_channel_jet_tracer(self.fn, center=center, lbox=lbox, slab_width=slab_width,
-                                          imsize=imsize, jetcolumn=-1, orientation=proj, coords_override=coords)
+                                          imsize=imsize, jetcolumn=-1, orientation=proj, coords_override=coords,
+                                          weight=weight)
         img2 = jetmap(color.NL(channels[1], range=(jmin, jmax)), color.NL(cn0, range=(-7, -6)))
 
         scale = color.NL(channels[1], range=(jmin, jmax))
@@ -192,7 +196,7 @@ class snapshot:
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(cbar_jet, extent=[jmin, jmax, jmin, jmax], aspect=0.055)
-            axes[1].set_xlabel(r'$\log X_\mathrm{jet}$', labelpad=2, fontsize=13)
+            axes[1].set_xlabel(jet_label, labelpad=2, fontsize=13)
             axes[1].set_yticks([])
 
             axes[2].imshow(cbar_density, extent=[vmin, vmax, vmin, vmax], aspect=0.055)
@@ -208,7 +212,7 @@ class snapshot:
             axes[0].set_xticks([]); axes[0].set_yticks([])
 
             axes[1].imshow(np.transpose(cbar_jet, axes=(1, 0, 2)), extent=[jmin, jmax, jmin, jmax], aspect=18, origin='lower')
-            axes[1].set_ylabel(r'$\log X_\mathrm{jet}$', labelpad=2)
+            axes[1].set_ylabel(jet_label, labelpad=2)
             axes[1].set_xticks([])
             axes[1].yaxis.tick_right()
             axes[1].yaxis.set_label_position('right')
@@ -747,7 +751,7 @@ class snapshot:
         return _finish(f, showbar, savefig_file, show)
 
     def overlap_metallicity(self, lbox, slab_width=None, imsize=2000, orientation='xy',
-                            showbar='bottom', show=True, range=(-1.3, 0.5),
+                            showbar='bottom', show=True, range=None,
                             vmin=None, vmax=None, weight='mass', center=None,
                             background=True, snapshot_jet=None, contour_weight='mass',
                             contour_levels=[1e-5], contour_color='lightpink',
@@ -756,7 +760,9 @@ class snapshot:
                             type='gas', r_max_kpc=15.0, T_max=1e5,
                             show_scalebar=True):
         """
-        plot the column-averaged gas metallicity in ZSUN.
+        plot the column-averaged gas metallicity in ZSUN, or with
+        weight='line-emission' the emission-weighted oxygen abundance
+        12 + log(O/H) (see get_channel_metallicity).
 
         Rendered as a field, not as an alpha overlay: hue carries the
         metallicity and brightness carries the column density, the same
@@ -777,11 +783,15 @@ class snapshot:
         showbar: colorbar placement, one of 'bottom', 'right', 'none', 'blank'
         show_scalebar: draw the scalebar, default True; independent of showbar
         show: whether to show the plot, boolean, default True
-        range: log10 color range for Z in ZSUN, default (-1.3, 0.5) = 0.05-3.2 ZSUN
+        range: color range of the hue; log10 Z in ZSUN, default (-1.3, 0.5) =
+            0.05-3.2 ZSUN, or 12 + log(O/H) for weight='line-emission', default
+            (7.5, 9.3)
         vmin, vmax: log color range for the column density (the brightness
             axis); default None (1 and 99 percentiles)
         weight: weighting passed to get_channel_metallicity, 'mass' (default),
-            'volume' or 'density_square'
+            'volume', 'density_square', or 'line-emission', which also switches
+            the quantity to 12 + log(O/H). Pixels with no weight (no gas, or for
+            'line-emission' no emitting gas) are drawn black
         center: center of the box, default None (box center)
         background: if True (default) brightness tracks the column density; if
             False the map is drawn at flat brightness, which shows Z in the
@@ -809,7 +819,11 @@ class snapshot:
         if scalebar_label is None:
             scalebar_label = f'{scalebar_size:g}'
 
+        line_emission = weight == 'line-emission'
+        if range is None:
+            range = (7.5, 9.3) if line_emission else (-1.3, 0.5)
         z_low, z_up = range[0], range[1]
+        z_label = r'$12+\log({\rm O/H})$' if line_emission else r'$\log{Z}$ [$Z_\odot$]'
 
         channels = get_channel_metallicity(self.fn, center=center, lbox=lbox,
                                            slab_width=slab_width, imsize=imsize,
@@ -823,13 +837,16 @@ class snapshot:
         if vmax is None:
             vmax = vmax0
 
+        # pixels with no weight have no value: draw them black explicitly rather
+        # than leave a NaN hue to the colormap's float -> uint8 cast
+        nodata = ~(channels[1] > 0)
+        hue = np.where(nodata, 0.0, color.NL(channels[1], range=(z_low, z_up)))
         if background:
-            img = metalmap(color.NL(channels[1], range=(z_low, z_up)),
-                           color.NL(channels[0], range=(vmin, vmax)))
+            bright = color.NL(channels[0], range=(vmin, vmax))
         else:
             cn0 = np.ones((imsize, imsize)) * 1e-6
-            img = metalmap(color.NL(channels[1], range=(z_low, z_up)),
-                           color.NL(cn0, range=(-7, -6)))
+            bright = color.NL(cn0, range=(-7, -6))
+        img = metalmap(hue, np.where(nodata, 0.0, bright))
 
         #-------- create cmaps:
         density_array = 10 ** np.linspace(vmin, vmax, 100)
@@ -857,7 +874,7 @@ class snapshot:
             # as built: rows are density, cols are metallicity -> x=Z, y=Sigma
             axes[1].imshow(cmap_density_metal,
                            extent=[z_low, z_up, vmin, vmax], aspect=0.32, origin='lower')
-            axes[1].set_xlabel(r'$\log{Z}$ [$Z_\odot$]', labelpad=2)
+            axes[1].set_xlabel(z_label, labelpad=2)
             axes[1].set_ylabel(r'$\log{\Sigma_{\rm gas}}$ ' + '\n' + r' [$M_\odot$ pc$^{-2}$])', labelpad=2)
         elif showbar == 'right':
             f, axes = plt.subplots(1, 2, figsize=(7, 5), width_ratios=[0.4, 0.1])
@@ -871,7 +888,7 @@ class snapshot:
             # transposed: rows become metallicity, cols density -> x=Sigma, y=Z
             axes[1].imshow(np.transpose(cmap_density_metal, axes=(1, 0, 2)),
                            extent=[vmin, vmax, z_low, z_up], aspect=4.1, origin='lower')
-            axes[1].set_ylabel(r'$\log{Z}$ [$Z_\odot$]', labelpad=4)
+            axes[1].set_ylabel(z_label, labelpad=4)
             axes[1].set_xlabel(r'log ($\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$])', labelpad=2)
             axes[1].yaxis.tick_right()
             axes[1].yaxis.set_label_position('right')
@@ -1629,11 +1646,13 @@ def _draw_jet_contour(ax, snapshot_jet, lbox, slab_width=None, orientation='xy',
 
     weight selects the get_channel_jet_tracer mode:
         'tracer' (default, matches overlap_jet_contour): channels[1] is the
-            SPH-painted column sum sum(gasm * gasjet) — column units, can far
-            exceed 1; level value is in those same column units.
+            SPH-painted column sum of the tracer, sum(gasjet) per pixel — can
+            far exceed 1 and depends on imsize; level value is in those units.
         'mass': channels[1] is the column-mass-weighted average tracer fraction
             sum(gasm * gasjet) / sum(gasm), bounded in [0, 1]; level value is
             then a dimensionless mass fraction.
+        'normalized': tracer mass per kpc^2 / snapshot's total tracer mass;
+            levels in kpc^-2.
 
     imsize is the grid resolution for the jet-tracer channel; pass the calling
     map's own resolution so the contour matches it (e.g. n_bins for the coarse map).

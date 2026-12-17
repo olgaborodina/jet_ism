@@ -74,7 +74,7 @@ class snapshot2:
 
     def overlap2_jet_temp(self, lbox, slab_width=None, imsize=2000, orientation='xy', show=True, center=None, cmap_jet='plasma', showbar='bottom', title='', vmin=-2, vmax=2, jmin=-5, jmax=-0, tmin=2.5, tmax=7, savefig_file=None, t0=0,
                             scalebar_size=None, scalebar_label=None,
-                            type='gas', r_max_kpc=15.0, T_max=1e5):
+                            type='gas', r_max_kpc=15.0, T_max=1e5, weight='tracer'):
         """
         plot jet map together with gas density+temp map
 
@@ -102,9 +102,12 @@ class snapshot2:
             of the BH define the disk normal; pass None to use all of them.
         T_max: K. orientation='disk' only. Upper temperature cut on the gas that
             sets the axis (type='gas').
+        weight: passed to get_channel_jet_tracer, default 'tracer';
+            'normalized' to compare jet and radio-mode runs
         """
         _check_showbar(showbar)
         BoxSize = self.BoxSize
+        normalized = weight == 'normalized'
         coords_disk = None
         if orientation == 'disk':
             # Rotate into the BH-centered disk frame (normal -> +z) and project
@@ -162,8 +165,8 @@ class snapshot2:
         jetmap = make_colormap(cmap_jet)
         channels = get_channel_jet_tracer(self.fn,center=center,lbox=lbox,slab_width=slab_width,
                                           imsize=imsize,jetcolumn=-1,orientation=orientation,
-                                          coords_override=coords_disk)
-        
+                                          coords_override=coords_disk, weight=weight)
+
         _img_jet = jetmap(color.NL(channels[1],range=(jmin, jmax)),color.NL(cn0, range=(-7,-6)))
         scale = color.NL(channels[1],range=(jmin, jmax))
         img_jet = overlay(img_dens,_img_jet,1 * np.nan_to_num(scale))
@@ -201,7 +204,8 @@ class snapshot2:
                 add_scalebar(ax, lbox, size=scalebar_size, label=scalebar_label)
                 ax.set_xticks([]); ax.set_yticks([])
             axes[1][0].imshow(cmap_jet, extent=[jmin, jmax, jmin, jmax], aspect=0.055)
-            axes[1][0].set_xlabel(r'$\log{X_\text{jet}}$', labelpad=2, fontsize=13)
+            axes[1][0].set_xlabel(NORMALIZED_TRACER_LABEL if normalized else r'$\log{X_\text{jet}}$',
+                                  labelpad=2, fontsize=13)
             axes[1][0].set_yticklabels([])
             axes[1][0].set_yticks([])
             axes[2][0].imshow(cmap_density, extent=[vmin, vmax, vmin, vmax], aspect=0.055)
@@ -235,7 +239,7 @@ class snapshot2:
             # bottom, high at the top; extent=[.., jmax, jmin] alone inverts the axis
             axes[0].imshow(np.transpose(cmap_jet, axes=(1,0,2)), extent=[jmin, jmax, jmin, jmax],
                            origin='lower', aspect=18)
-            axes[0].set_ylabel('log (jet tracer)', labelpad=2)
+            axes[0].set_ylabel(NORMALIZED_TRACER_LABEL if normalized else r'$\log{X_\text{jet}}$', labelpad=2)
             axes[0].set_xticklabels([])
             axes[3].set_yticks([])
             axes[1].imshow(np.transpose(cmap_density, axes=(1,0,2)), extent=[vmin, vmax, vmin, vmax], aspect=18, origin='lower')
@@ -1272,7 +1276,7 @@ class snapshot2:
     def overlap2_zoom_jet(self, boxes=((120, 120), (60, 60), (20, 20), (6, 3)),
                            imsize=2000, orientation='xy', showbar='bottom',
                            show=True, savefig_file=None, t0=0,
-                           jmin=-3, jmax=0,
+                           jmin=-5, jmax=0,
                            vmin=None, vmax=None, vlims=None,
                            center=None, panel_labels=False, title='',
                            T_max=1e5, r_max_kpc=15.0, type='gas', weight='mass',
@@ -1315,13 +1319,8 @@ class snapshot2:
         showbar : 'bottom' (density bar per panel + one shared jet bar) |
             'none' | 'blank'. 'right' is not supported.
         jmin, jmax : log jet tracer range, shared by every panel, which also sets
-            the overlay opacity: transparent at jmin, opaque at jmax. Defaults
-            (-3, 0) are physical rather than fitted to the data: X_jet = 1 is
-            gas entirely of jet origin, and 1e-3 is a conventional floor for
-            calling gas jet-affected at all (cf. the 2e-3 threshold in
-            propagation/rampressure.py). Being fixed, they already mean the same
-            thing in every panel, snapshot and run, so a movie needs nothing
-            pinned here -- only vlims, which is per-panel and data-derived.
+            the overlay opacity: transparent at jmin, opaque at jmax. Default
+            (-5, 0), fixed so colours mean the same in every panel, snapshot and run.
         vmin, vmax, vlims : log gas surface density range in Msun/pc^2. None ->
             per-panel 1st/99th percentile. `vlims` takes one (lo, hi) per panel
             and is the way to pin the greyscale across a movie; the ranges used
@@ -1350,6 +1349,8 @@ class snapshot2:
             extensive -- it falls with pixel area and with how much jet material
             happens to lie along the sightline, so the jet appears to fade when
             zooming in even though nothing physical changed.
+            'normalized': tracer mass per kpc^2 / snapshot's total tracer mass,
+            to compare jet and radio-mode runs.
         cmap_density, cmap_jet : matplotlib colormap names for the gas and the
             jet. Default 'gray' and 'plasma'.
         type, T_max, r_max_kpc : disk-axis options for 'face-on'/'edge-on';
@@ -1378,7 +1379,7 @@ class snapshot2:
         if rho_label is None:
             rho_label = r'$\log\,\Sigma_{\rm gas}$ [$M_\odot$ pc$^{-2}$]'
         if jet_label is None:
-            jet_label = r'$\log\,X_{\rm jet}$'
+            jet_label = NORMALIZED_TRACER_LABEL if weight == 'normalized' else r'$\log{X_\text{jet}}$'
 
         proj, coords_override, center_use, length_unit, rot = self._zoom_frame(
             orientation, center, T_max, r_max_kpc, type, length_unit)
