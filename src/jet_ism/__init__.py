@@ -16,7 +16,7 @@ __all__ = [
     'megayear', 'h', 'unit_velocity', 'unit_length', 'unit_mass', 'unit_energy',
     'unit_density', 'unit_time', 'unit_time_in_megayr', 'mu',
     'PROTONMASS', 'BOLTZMANN', 'GRAVITY', 'LIGHTSPEED', 'SOLARMASS', 'KEV_IN_ERG', 'sigma_T', 'sigma_B', 'rho_to_numdensity', 'GAMMA',
-    'TEMP_HOT_MIN', 'TEMP_WARM_MIN',
+    'TEMP_HOT_MIN', 'TEMP_WARM_MIN', 'MYR_IN_SEC',
     'SnapshotUnits', 'units_from_header', 'units_from_output_dir', 'is_cutout',
     'JET_TRACER_FIELDS', 'jet_tracer_field', 'read_jet_tracer',
     'make_gif',
@@ -50,6 +50,7 @@ GRAVITY = np.float64(6.6738e-8) # G in cgs
 LIGHTSPEED = np.float64(3e10)  #cm/s
 SOLARMASS = np.float64(1.989e33)          # g, same value AREPO uses for SOLAR_MASS
 KEV_IN_ERG = np.float64(1.602176634e-9)   # 1 keV in erg
+MYR_IN_SEC = 31557600000000
 sigma_T = 6.6524e-25                      # cm^2, Thomson scattering cross-section for the electron
 sigma_B =  5.6704e-5                      # erg cm^-2 s^-1 K^-4 constant in the Stefan-Boltzmann law  
 rho_to_numdensity = 1. * unit_density / (mu * PROTONMASS) # to cm^-3
